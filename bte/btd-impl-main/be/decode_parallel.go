@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
-	"sync/atomic"
 )
 
 const defaultDecodeWorkers = 1
@@ -35,7 +34,16 @@ type decodeOutcome struct {
 	err        error
 }
 
+type decodeJobHooks struct {
+	afterAdmissionCheck   func(index int)
+	afterFailurePublished func()
+}
+
 func runDecodeJobs(workerCount int, encoded [][]byte, decode decodeFunc) ([]decodeOutcome, error) {
+	return runDecodeJobsWithHooks(workerCount, encoded, decode, decodeJobHooks{})
+}
+
+func runDecodeJobsWithHooks(workerCount int, encoded [][]byte, decode decodeFunc, hooks decodeJobHooks) ([]decodeOutcome, error) {
 	if workerCount < 0 {
 		return nil, fmt.Errorf("decode worker count must be non-negative")
 	}
@@ -51,7 +59,10 @@ func runDecodeJobs(workerCount int, encoded [][]byte, decode decodeFunc) ([]deco
 
 	jobs := make(chan decodeJob)
 	results := make(chan decodeOutcome, workerCount)
-	var failed atomic.Bool
+	var admission struct {
+		sync.Mutex
+		failed bool
+	}
 	var workers sync.WaitGroup
 	workers.Add(workerCount)
 	for range workerCount {
@@ -60,7 +71,12 @@ func runDecodeJobs(workerCount int, encoded [][]byte, decode decodeFunc) ([]deco
 			for job := range jobs {
 				ciphertext, err := decode(job.index, job.raw)
 				if err != nil {
-					failed.Store(true)
+					admission.Lock()
+					admission.failed = true
+					admission.Unlock()
+					if hooks.afterFailurePublished != nil {
+						hooks.afterFailurePublished()
+					}
 				}
 				results <- decodeOutcome{index: job.index, ciphertext: ciphertext, err: err}
 			}
@@ -71,23 +87,45 @@ func runDecodeJobs(workerCount int, encoded [][]byte, decode decodeFunc) ([]deco
 	next := 0
 	active := 0
 	closed := false
-	for next < workerCount && next < len(encoded) {
-		jobs <- decodeJob{index: next, raw: encoded[next]}
+	admitNext := func() (admitted, failed bool) {
+		admission.Lock()
+		defer admission.Unlock()
+		if admission.failed {
+			return false, true
+		}
+		if next == len(encoded) {
+			return false, false
+		}
+		job := decodeJob{index: next, raw: encoded[next]}
+		if hooks.afterAdmissionCheck != nil {
+			hooks.afterAdmissionCheck(job.index)
+		}
+		jobs <- job
 		next++
 		active++
+		return true, false
+	}
+	for active < workerCount {
+		admitted, failed := admitNext()
+		if failed {
+			close(jobs)
+			closed = true
+			break
+		}
+		if !admitted {
+			break
+		}
 	}
 	for active > 0 {
 		outcome := <-results
 		outcomes[outcome.index] = outcome
 		active--
-		if (outcome.err != nil || failed.Load()) && !closed {
-			close(jobs)
-			closed = true
-		}
-		if !closed && next < len(encoded) {
-			jobs <- decodeJob{index: next, raw: encoded[next]}
-			next++
-			active++
+		if !closed {
+			_, failed := admitNext()
+			if failed {
+				close(jobs)
+				closed = true
+			}
 		}
 	}
 	if !closed {

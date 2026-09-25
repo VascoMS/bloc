@@ -94,11 +94,12 @@ func TestRunDecodeJobsBoundsConcurrencyAndIndexesOutcomes(t *testing.T) {
 	}
 }
 
-func TestRunDecodeJobsStopsAdmissionAndDrainsAfterError(t *testing.T) {
+func TestRunDecodeJobsStopsAdmissionAndDrainsAfterPublishedError(t *testing.T) {
 	encoded := [][]byte{{0}, {1}, {2}, {3}}
 	started := make(chan int, len(encoded))
 	releaseSuccess := make(chan struct{})
 	releaseFailure := make(chan struct{})
+	failurePublished := make(chan struct{})
 	var active atomic.Int32
 
 	decode := func(index int, _ []byte) (Ciphertext, error) {
@@ -124,7 +125,9 @@ func TestRunDecodeJobsStopsAdmissionAndDrainsAfterError(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		outcomes, err = runDecodeJobs(2, encoded, decode)
+		outcomes, err = runDecodeJobsWithHooks(2, encoded, decode, decodeJobHooks{
+			afterFailurePublished: func() { failurePublished <- struct{}{} },
+		})
 	}()
 
 	initial := map[int]bool{}
@@ -133,7 +136,7 @@ func TestRunDecodeJobsStopsAdmissionAndDrainsAfterError(t *testing.T) {
 	}
 	require.Equal(t, map[int]bool{0: true, 1: true}, initial)
 	releaseFailure <- struct{}{}
-	runtime.Gosched()
+	<-failurePublished
 	releaseSuccess <- struct{}{}
 	<-done
 
@@ -148,6 +151,75 @@ func TestRunDecodeJobsStopsAdmissionAndDrainsAfterError(t *testing.T) {
 		t.Fatalf("decode started index %d after index 1 failed", index)
 	default:
 	}
+}
+
+func TestRunDecodeJobsLinearizesFailurePublicationAndAdmission(t *testing.T) {
+	encoded := [][]byte{{0}, {1}, {2}}
+	started := make(chan int, len(encoded))
+	releaseSuccess := make(chan struct{})
+	releaseFailure := make(chan struct{})
+	failureReturned := make(chan struct{})
+	failurePublished := make(chan struct{})
+	admissionChecked := make(chan struct{})
+	allowAdmission := make(chan struct{})
+
+	decode := func(index int, _ []byte) (Ciphertext, error) {
+		started <- index
+		switch index {
+		case 0:
+			<-releaseSuccess
+			return Ciphertext{}, nil
+		case 1:
+			<-releaseFailure
+			failureReturned <- struct{}{}
+			return Ciphertext{}, errors.New("decode index 1")
+		default:
+			return Ciphertext{}, nil
+		}
+	}
+
+	var (
+		outcomes []decodeOutcome
+		err      error
+	)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		outcomes, err = runDecodeJobsWithHooks(2, encoded, decode, decodeJobHooks{
+			afterAdmissionCheck: func(index int) {
+				if index == 2 {
+					admissionChecked <- struct{}{}
+					<-allowAdmission
+				}
+			},
+			afterFailurePublished: func() { failurePublished <- struct{}{} },
+		})
+	}()
+
+	initial := map[int]bool{}
+	for range 2 {
+		initial[<-started] = true
+	}
+	require.Equal(t, map[int]bool{0: true, 1: true}, initial)
+	releaseSuccess <- struct{}{}
+	<-admissionChecked
+	releaseFailure <- struct{}{}
+	<-failureReturned
+	select {
+	case <-failurePublished:
+		t.Fatal("failure published while admission check/send held its linearization lock")
+	default:
+	}
+	close(allowAdmission)
+	require.Equal(t, 2, <-started)
+	<-failurePublished
+	<-done
+
+	require.NoError(t, err)
+	require.Len(t, outcomes, 3)
+	require.NoError(t, outcomes[0].err)
+	require.ErrorContains(t, outcomes[1].err, "decode index 1")
+	require.NoError(t, outcomes[2].err)
 }
 
 func TestRunDecodeJobsSelectsLowestStartedError(t *testing.T) {

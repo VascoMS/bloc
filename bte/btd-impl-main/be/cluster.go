@@ -77,6 +77,15 @@ type DecodedBatch struct {
 	batchID     [32]byte
 }
 
+type DecodeOptions struct {
+	MaxWorkers int
+}
+
+type DecodeStats struct {
+	ConfiguredWorkers int
+	EffectiveWorkers  int
+}
+
 // Len returns the number of decoded ciphertexts.
 func (b DecodedBatch) Len() int {
 	return len(b.ciphertexts)
@@ -294,23 +303,40 @@ func (c *ClusterBTE) PlanBatch(ciphertexts []Ciphertext) (BatchPlan, error) {
 	return BatchPlan{BatchID: batchID, Alpha: alpha, SubBatches: subBatches}, nil
 }
 
-// DecodeBatch parses ordered canonical ciphertext encodings exactly once.
+// DecodeBatch preserves the serial decoding behavior for existing callers.
 func (c *ClusterBTE) DecodeBatch(encoded [][]byte) (DecodedBatch, error) {
+	decoded, _, err := c.DecodeBatchBounded(encoded, DecodeOptions{MaxWorkers: 1})
+	return decoded, err
+}
+
+// DecodeBatchBounded parses ordered canonical ciphertext encodings exactly
+// once. Callers must not mutate encoded or its byte slices during this call.
+func (c *ClusterBTE) DecodeBatchBounded(encoded [][]byte, options DecodeOptions) (DecodedBatch, DecodeStats, error) {
+	configured, effective, err := effectiveDecodeWorkers(options.MaxWorkers, len(encoded))
+	stats := DecodeStats{ConfiguredWorkers: configured, EffectiveWorkers: effective}
+	if err != nil {
+		return DecodedBatch{}, stats, err
+	}
 	if len(encoded) > c.Params.BMax {
-		return DecodedBatch{}, fmt.Errorf("batch size %d exceeds BMax %d", len(encoded), c.Params.BMax)
+		return DecodedBatch{}, stats, fmt.Errorf("batch size %d exceeds BMax %d", len(encoded), c.Params.BMax)
+	}
+	outcomes, err := runDecodeJobs(effective, encoded, func(_ int, raw []byte) (Ciphertext, error) {
+		return c.UnmarshalCiphertext(raw)
+	})
+	if err != nil {
+		return DecodedBatch{}, stats, err
 	}
 	decoded := DecodedBatch{
-		ciphertexts: make([]Ciphertext, 0, len(encoded)),
+		ciphertexts: make([]Ciphertext, len(encoded)),
 	}
-	for i, raw := range encoded {
-		ct, err := c.UnmarshalCiphertext(raw)
-		if err != nil {
-			return DecodedBatch{}, fmt.Errorf("decode ciphertext %d: %w", i, err)
+	for _, outcome := range outcomes {
+		if outcome.err != nil {
+			return DecodedBatch{}, stats, fmt.Errorf("decode ciphertext %d: %w", outcome.index, outcome.err)
 		}
-		decoded.ciphertexts = append(decoded.ciphertexts, ct)
+		decoded.ciphertexts[outcome.index] = outcome.ciphertext
 	}
 	decoded.batchID = computeBatchIDFromEncoded(encoded)
-	return decoded, nil
+	return decoded, stats, nil
 }
 
 // PlanDecodedBatch arranges a decoded batch and reuses the immutable identity

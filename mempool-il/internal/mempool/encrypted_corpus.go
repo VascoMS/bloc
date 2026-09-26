@@ -56,11 +56,11 @@ type corpusCampaignBlockspace struct {
 }
 
 type corpusCampaignLimits struct {
-	MaxProposalBytes              int  `json:"max_proposal_bytes"`
-	MaxEnvelopeBytes              int  `json:"max_envelope_bytes"`
-	MaxCombineAttemptsPerSubBatch int  `json:"max_combine_attempts_per_sub_batch"`
-	MaxCombineWorkers             int  `json:"max_combine_workers,omitempty"`
-	MaxDecodeWorkers              *int `json:"max_decode_workers,omitempty"`
+	MaxProposalBytes              int             `json:"max_proposal_bytes"`
+	MaxEnvelopeBytes              int             `json:"max_envelope_bytes"`
+	MaxCombineAttemptsPerSubBatch int             `json:"max_combine_attempts_per_sub_batch"`
+	MaxCombineWorkers             int             `json:"max_combine_workers,omitempty"`
+	MaxDecodeWorkers              json.RawMessage `json:"max_decode_workers,omitempty"`
 }
 
 type corpusCampaignOperator struct {
@@ -322,7 +322,12 @@ func readCorpusCampaignIdentity(path string) (replayCluster, error) {
 	}
 	maxDecodeWorkers := 1
 	if identity.Limits.MaxDecodeWorkers != nil {
-		maxDecodeWorkers = *identity.Limits.MaxDecodeWorkers
+		if bytes.Equal(bytes.TrimSpace(identity.Limits.MaxDecodeWorkers), []byte("null")) {
+			return replayCluster{}, fmt.Errorf("campaign identity max_decode_workers must be an integer")
+		}
+		if err := json.Unmarshal(identity.Limits.MaxDecodeWorkers, &maxDecodeWorkers); err != nil {
+			return replayCluster{}, fmt.Errorf("decode campaign identity max_decode_workers: %w", err)
+		}
 	}
 	if maxDecodeWorkers < 1 || maxDecodeWorkers > 64 {
 		return replayCluster{}, fmt.Errorf("campaign identity max_decode_workers must be in [1,64]")

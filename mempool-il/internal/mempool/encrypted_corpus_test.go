@@ -195,6 +195,8 @@ func TestReadCorpusCampaignIdentityDecodeWorkerContract(t *testing.T) {
 	}{
 		{name: "explicit two accepted", mutate: func(map[string]any) {}},
 		{name: "historical omission defaults to one", mutate: func(value map[string]any) { delete(value["limits"].(map[string]any), "max_decode_workers") }},
+		{name: "explicit null", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = nil }, wantErr: "max_decode_workers"},
+		{name: "explicit false", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = false }, wantErr: "max_decode_workers"},
 		{name: "explicit zero", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = 0 }, wantErr: "max_decode_workers"},
 		{name: "above bound", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = 65 }, wantErr: "max_decode_workers"},
 		{name: "unknown field", mutate: func(value map[string]any) { value["limits"].(map[string]any)["unrecognized"] = true }, wantErr: "unknown field"},

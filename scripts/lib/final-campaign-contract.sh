@@ -136,12 +136,17 @@ final_validate_campaign_contract() {
     .bloc_image == $bloc and .mempool_image == $mempool and .n == $n and
     .threshold == $threshold and .bmax == $bmax and
     (if $workers == 1 then (.max_combine_workers // 1) == 1 else .max_combine_workers == $workers end) and
-    (if $decode_workers == 1 then (.max_decode_workers // 1) == 1 else .max_decode_workers == $decode_workers end)
+    (if has("max_decode_workers") then
+      (.max_decode_workers | type == "number" and floor == . and . == $decode_workers)
+    else $decode_workers == 1 end)
   ' "$manifest" >/dev/null || final_die "bundle identities do not match invocation" || return
   jq -e --argjson workers "$expected_workers" --argjson decode_workers "$FINAL_MAX_DECODE_WORKERS" '
     if $workers == 1 then (.limits.max_combine_workers // 1) == 1
     else .limits.max_combine_workers == $workers end and
-    (if $decode_workers == 1 then (.limits.max_decode_workers // 1) == 1 else .limits.max_decode_workers == $decode_workers end)
+    (.limits | type == "object" and
+      (if has("max_decode_workers") then
+        (.max_decode_workers | type == "number" and floor == . and . == $decode_workers)
+      else $decode_workers == 1 end))
   ' "$identity" >/dev/null || final_die "bundle identity workers do not match manifest" || return
   FINAL_BMAX="$expected_bmax"
   FINAL_MAX_COMBINE_WORKERS="$expected_workers"

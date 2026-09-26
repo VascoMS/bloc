@@ -760,6 +760,75 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                 finally:
                     shutil.rmtree(root)
 
+    def test_final_rejects_noninteger_decode_worker_values(self):
+        mutations = {
+            "final manifest null": lambda root: self._change_json(root / "manifest.json", "max_decode_workers", None),
+            "frozen false": lambda root: self._change_json(root / "frozen-inputs.json", "max_decode_workers", False),
+            "bundle null": lambda root: self._change_json(root / "bundle-manifest.json", "max_decode_workers", None),
+            "cluster false": lambda root: self._change_nested_json(root / "generated-public/cluster.json", ("limits", "max_decode_workers"), False),
+            "remote null": lambda root: self._change_json(root / "generated-public/remote-eval.json", "max_decode_workers", None),
+            "scenario false": lambda root: self._change_json(next(root.glob("scenarios/**/manifest.json")), "max_decode_workers", False),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(name=name):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=4, batches=(512,), decode_workers=2)
+                try:
+                    mutate(root)
+                    with self.assertRaisesRegex(ValueError, "decode worker"):
+                        artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_final_rejects_missing_bundle_for_nondefault_decode_workers(self):
+        root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                               warmups_override=5, stream_mode="persistent-lanes",
+                               nodes=10, batches=(128,), decode_workers=2)
+        (root / "bundle-manifest.json").unlink()
+
+        with self.assertRaisesRegex(ValueError, "decode worker provenance is missing"):
+            artifacts.assert_final_phase(root, "same-az", "extension-pilot")
+
+    def test_final_rejects_incomplete_or_detached_node_measurements(self):
+        def missing(root):
+            path = next(root.glob("scenarios/**/node_measurements.csv"))
+            rows = artifacts.read_csv(path)
+            artifacts.write_csv(path, rows[1:], list(rows[0]))
+
+        def header_only(root):
+            path = next(root.glob("scenarios/**/node_measurements.csv"))
+            rows = artifacts.read_csv(path)
+            path.write_text(",".join(rows[0]) + "\n", encoding="utf-8")
+
+        def duplicate(root):
+            path = next(root.glob("scenarios/**/node_measurements.csv"))
+            rows = artifacts.read_csv(path)
+            artifacts.write_csv(path, rows + [dict(rows[0])], list(rows[0]))
+
+        def detached(root):
+            path = next(root.glob("scenarios/**/node_measurements.csv"))
+            rows = artifacts.read_csv(path)
+            rows[0]["run_id"] = "detached-run"
+            artifacts.write_csv(path, rows, list(rows[0]))
+
+        for name, mutate in {
+            "missing": missing,
+            "header-only": header_only,
+            "duplicate": duplicate,
+            "detached": detached,
+        }.items():
+            with self.subTest(name=name):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=4, batches=(512,), decode_workers=2)
+                try:
+                    mutate(root)
+                    with self.assertRaisesRegex(ValueError, "node measurement"):
+                        artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                finally:
+                    shutil.rmtree(root)
+
     def test_final_extension_rejects_non_candidate_stream_mode(self):
         root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
                                warmups_override=5, stream_mode="fresh",

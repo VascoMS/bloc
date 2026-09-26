@@ -117,10 +117,10 @@ final_validate_materialized_worker_provenance() {
     jq -e --argjson workers "$workers" 'if $workers == 1 then (.max_combine_workers // 1) == 1 else .max_combine_workers == $workers end' "$artifact_root/frozen-inputs.json" >/dev/null &&
     jq -e --argjson workers "$workers" '.limits.max_combine_workers == $workers' "$artifact_root/generated-public/cluster.json" >/dev/null &&
     jq -e --argjson workers "$workers" '.max_combine_workers == $workers' "$artifact_root/generated-public/remote-eval.json" >/dev/null &&
-    jq -e --argjson workers "$decode_workers" 'if $workers == 1 then (.max_decode_workers // 1) == 1 else .max_decode_workers == $workers end' "$FINAL_BUNDLE_ROOT/bundle-manifest.json" >/dev/null &&
-    jq -e --argjson workers "$decode_workers" 'if $workers == 1 then (.max_decode_workers // 1) == 1 else .max_decode_workers == $workers end' "$artifact_root/frozen-inputs.json" >/dev/null &&
-    jq -e --argjson workers "$decode_workers" '.limits.max_decode_workers == $workers' "$artifact_root/generated-public/cluster.json" >/dev/null &&
-    jq -e --argjson workers "$decode_workers" '.max_decode_workers == $workers' "$artifact_root/generated-public/remote-eval.json" >/dev/null
+    jq -e --argjson workers "$decode_workers" 'if has("max_decode_workers") then (.max_decode_workers | type == "number" and floor == . and . == $workers) else $workers == 1 end' "$FINAL_BUNDLE_ROOT/bundle-manifest.json" >/dev/null &&
+    jq -e --argjson workers "$decode_workers" 'if has("max_decode_workers") then (.max_decode_workers | type == "number" and floor == . and . == $workers) else $workers == 1 end' "$artifact_root/frozen-inputs.json" >/dev/null &&
+    jq -e --argjson workers "$decode_workers" '.limits | type == "object" and has("max_decode_workers") and (.max_decode_workers | type == "number" and floor == . and . == $workers)' "$artifact_root/generated-public/cluster.json" >/dev/null &&
+    jq -e --argjson workers "$decode_workers" 'has("max_decode_workers") and (.max_decode_workers | type == "number" and floor == . and . == $workers)' "$artifact_root/generated-public/remote-eval.json" >/dev/null
 }
 
 final_ssh() {

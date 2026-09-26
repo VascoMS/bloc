@@ -189,6 +189,15 @@ expect_failure "$runner" --topology three-region --phase extension-pilot --batch
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512" --node-count 7 "${common_args[@]}" --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 2 --validate-only
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512" --node-count 7 "${common_args[@]}" --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 0 --validate-only
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512" --node-count 7 "${common_args[@]}" --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 65 --validate-only
+cp "$fixture/n7-b512/bundle-manifest.json" "$fixture/n7-b512/bundle-manifest.json.decode.saved"
+jq '.max_decode_workers = null' "$fixture/n7-b512/bundle-manifest.json" >"$fixture/n7-b512/bundle-manifest.json.tmp"
+mv "$fixture/n7-b512/bundle-manifest.json.tmp" "$fixture/n7-b512/bundle-manifest.json"
+expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512" --node-count 7 "${common_args[@]}" --stream-mode persistent-lanes --max-combine-workers 2 --validate-only
+mv "$fixture/n7-b512/bundle-manifest.json.decode.saved" "$fixture/n7-b512/bundle-manifest.json"
+cp "$fixture/n7-b512/cluster-identity.json" "$fixture/n7-b512/cluster-identity.json.decode.saved"
+printf '%s\n' '{"limits":{"max_combine_workers":2,"max_decode_workers":false}}' >"$fixture/n7-b512/cluster-identity.json"
+expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512" --node-count 7 "${common_args[@]}" --stream-mode persistent-lanes --max-combine-workers 2 --validate-only
+mv "$fixture/n7-b512/cluster-identity.json.decode.saved" "$fixture/n7-b512/cluster-identity.json"
 cp "$fixture/n4-b512/cluster-identity.json" "$fixture/n4-b512/cluster-identity.json.decode.saved"
 printf '%s\n' '{"limits":{"max_combine_workers":2,"max_decode_workers":1}}' >"$fixture/n4-b512/cluster-identity.json"
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n4-b512" --node-count 4 "${common_args[@]}" --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 2 --validate-only

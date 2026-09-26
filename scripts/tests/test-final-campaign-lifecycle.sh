@@ -713,6 +713,12 @@ install_fakes() {
     if [[ "$FINAL_FAIL_STAGE" == decode-frozen ]]; then
       jq '.max_decode_workers=1' "$1/frozen-inputs.json" >"$1/frozen-inputs.json.tmp"
       mv "$1/frozen-inputs.json.tmp" "$1/frozen-inputs.json"
+    elif [[ "$FINAL_FAIL_STAGE" == decode-default-null ]]; then
+      jq '.max_decode_workers=null' "$1/frozen-inputs.json" >"$1/frozen-inputs.json.tmp"
+      mv "$1/frozen-inputs.json.tmp" "$1/frozen-inputs.json"
+    elif [[ "$FINAL_FAIL_STAGE" == decode-default-false ]]; then
+      jq '.max_decode_workers=false' "$1/frozen-inputs.json" >"$1/frozen-inputs.json.tmp"
+      mv "$1/frozen-inputs.json.tmp" "$1/frozen-inputs.json"
     fi
     printf '{"limits":{"max_combine_workers":%s,"max_decode_workers":%s}}\n' "$materialized_workers" "$materialized_decode_workers" >"$1/generated-public/cluster.json"
     printf 'crs\n' >"$1/generated-public/cluster.crs"
@@ -751,7 +757,7 @@ run_case() {
   local combine_workers=1
   [[ "$bmax" -eq 512 ]] && combine_workers=2
   local decode_workers=1
-  [[ "$name" == decode-* ]] && decode_workers=2
+  [[ "$name" == decode-explicit || "$name" == decode-frozen || "$name" == decode-generated ]] && decode_workers=2
   FINAL_MAX_COMBINE_WORKERS="$combine_workers"
   FINAL_MAX_DECODE_WORKERS="$decode_workers"
   jq --arg source "$FINAL_SOURCE_SHA" --arg bloc "$FINAL_BLOC_IMAGE" --arg mempool "$FINAL_MEMPOOL_IMAGE" \
@@ -823,6 +829,8 @@ if task6_selected mandatory-validation; then
   }
   run_case decode-frozen extension-pilot off decode-frozen 1 '' persistent-lanes 512 4 >/dev/null
   run_case decode-generated extension-pilot off decode-generated 1 '' persistent-lanes 512 4 >/dev/null
+  run_case decode-default-null extension-pilot off decode-default-null 1 '' persistent-lanes 512 4 >/dev/null
+  run_case decode-default-false extension-pilot off decode-default-false 1 '' persistent-lanes 512 4 >/dev/null
   run_case extension-512-frozen-drift extension-pilot off worker-frozen 1 '' persistent-lanes 512 4 >/dev/null
   run_case extension-512-generated-drift extension-pilot off worker-generated 1 '' persistent-lanes 512 4 >/dev/null
 

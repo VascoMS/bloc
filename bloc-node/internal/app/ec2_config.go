@@ -264,6 +264,7 @@ func buildEC2Configs(inventory ec2Inventory, options ec2ConfigOptions) (ConfigFi
 		Threshold:         threshold,
 		BMax:              options.BMax,
 		MaxCombineWorkers: options.Limits.MaxCombineWorkers,
+		MaxDecodeWorkers:  options.Limits.MaxDecodeWorkers,
 		Network:           "libp2p",
 		StreamMode:        network.StreamMode,
 		InitialSlot:       options.Slot,

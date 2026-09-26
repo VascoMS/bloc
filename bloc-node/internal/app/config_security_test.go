@@ -393,7 +393,7 @@ func TestDecodeWorkersEC2ConfigGenerationRequestedValue(t *testing.T) {
 	if got := options.Limits.MaxDecodeWorkers; got != 2 {
 		t.Fatalf("parsed EC2 max decode workers = %d, want 2", got)
 	}
-	cluster, _, _, _, err := buildEC2Configs(ec2Inventory{Nodes: []ec2InventoryHost{
+	cluster, _, _, remote, err := buildEC2Configs(ec2Inventory{Nodes: []ec2InventoryHost{
 		{ID: 0, PrivateIP: "10.0.1.10"},
 		{ID: 1, PrivateIP: "10.0.1.11"},
 		{ID: 2, PrivateIP: "10.0.1.12"},
@@ -404,6 +404,9 @@ func TestDecodeWorkersEC2ConfigGenerationRequestedValue(t *testing.T) {
 	}
 	if got := cluster.Limits.MaxDecodeWorkers; got != 2 {
 		t.Fatalf("generated EC2 max decode workers = %d, want 2", got)
+	}
+	if got := remote.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("generated EC2 remote max decode workers = %d, want 2", got)
 	}
 }
 

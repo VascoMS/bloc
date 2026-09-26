@@ -9,6 +9,7 @@ Usage: run-final-campaign.sh --topology same-az|three-region
   --experiment-id ID --admin-cidr CIDR --aws-profile PROFILE
   [--batch-size 8|32|128|512]
   [--max-combine-workers 1..64]
+  [--max-decode-workers 1..64]
   [--stream-mode fresh|persistent|persistent-lanes]
   [--acs-trace-schema bloc-acs-trace/v1|bloc-acs-trace/v2|bloc-acs-trace/v3]
   [--validate-only | --execute-live]
@@ -29,7 +30,7 @@ final_parse_campaign_args() {
   FINAL_SOURCE_SHA="" FINAL_BLOC_IMAGE="" FINAL_MEMPOOL_IMAGE=""
   FINAL_EXPERIMENT_ID="" FINAL_ADMIN_CIDR="" FINAL_AWS_PROFILE=""
   FINAL_ACS_TRACE_SCHEMA="" FINAL_STREAM_MODE=fresh FINAL_BATCH_SIZE=""
-  FINAL_BMAX="" FINAL_MAX_COMBINE_WORKERS=1
+  FINAL_BMAX="" FINAL_MAX_COMBINE_WORKERS=1 FINAL_MAX_DECODE_WORKERS=1
   FINAL_VALIDATE_ONLY=0 FINAL_EXECUTE_LIVE=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -45,6 +46,7 @@ final_parse_campaign_args() {
       --aws-profile) final_take_value "$1" "${2-}" || return; FINAL_AWS_PROFILE="$2"; shift 2 ;;
       --batch-size) final_take_value "$1" "${2-}" || return; FINAL_BATCH_SIZE="$2"; shift 2 ;;
       --max-combine-workers) final_take_value "$1" "${2-}" || return; FINAL_MAX_COMBINE_WORKERS="$2"; shift 2 ;;
+      --max-decode-workers) final_take_value "$1" "${2-}" || return; FINAL_MAX_DECODE_WORKERS="$2"; shift 2 ;;
       --stream-mode) final_take_value "$1" "${2-}" || return; FINAL_STREAM_MODE="$2"; shift 2 ;;
       --acs-trace-schema) final_take_value "$1" "${2-}" || return; FINAL_ACS_TRACE_SCHEMA="$2"; shift 2 ;;
       --validate-only) FINAL_VALIDATE_ONLY=1; shift ;;
@@ -73,6 +75,7 @@ final_validate_campaign_contract() {
   [[ -n "$FINAL_AWS_PROFILE" ]] || final_die "AWS profile is required" || return
   [[ "$FINAL_STREAM_MODE" == fresh || "$FINAL_STREAM_MODE" == persistent || "$FINAL_STREAM_MODE" == persistent-lanes ]] || final_die "stream mode must be fresh, persistent, or persistent-lanes" || return
   [[ "$FINAL_MAX_COMBINE_WORKERS" =~ ^[0-9]+$ && "$FINAL_MAX_COMBINE_WORKERS" -ge 1 && "$FINAL_MAX_COMBINE_WORKERS" -le 64 ]] || final_die "max combine workers must be in [1,64]" || return
+  [[ "$FINAL_MAX_DECODE_WORKERS" =~ ^[0-9]+$ && "$FINAL_MAX_DECODE_WORKERS" -ge 1 && "$FINAL_MAX_DECODE_WORKERS" -le 64 ]] || final_die "max decode workers must be in [1,64]" || return
   [[ -z "$FINAL_ACS_TRACE_SCHEMA" || "$FINAL_ACS_TRACE_SCHEMA" == bloc-acs-trace/v1 || "$FINAL_ACS_TRACE_SCHEMA" == bloc-acs-trace/v2 || "$FINAL_ACS_TRACE_SCHEMA" == bloc-acs-trace/v3 ]] || final_die "unsupported ACS trace schema" || return
   [[ "$FINAL_STREAM_MODE" != persistent || "$FINAL_ACS_TRACE_SCHEMA" == bloc-acs-trace/v2 || "$FINAL_ACS_TRACE_SCHEMA" == bloc-acs-trace/v3 ]] || final_die "persistent stream mode requires ACS trace schema bloc-acs-trace/v2 or bloc-acs-trace/v3" || return
   [[ "$FINAL_STREAM_MODE" != persistent-lanes || -z "$FINAL_ACS_TRACE_SCHEMA" || "$FINAL_ACS_TRACE_SCHEMA" == bloc-acs-trace/v3 ]] || final_die "persistent-lanes stream mode requires trace-off operation or ACS trace schema bloc-acs-trace/v3" || return
@@ -128,16 +131,18 @@ final_validate_campaign_contract() {
   [[ -f "$identity" ]] || final_die "bundle identity is missing" || return
   [[ "$FINAL_MAX_COMBINE_WORKERS" -eq "$expected_workers" ]] || final_die "requested combine workers do not match campaign cell" || return
   jq -e --arg source "$FINAL_SOURCE_SHA" --arg bloc "$FINAL_BLOC_IMAGE" --arg mempool "$FINAL_MEMPOOL_IMAGE" \
-    --argjson n "$FINAL_NODE_COUNT" --argjson threshold "$expected_threshold" --argjson bmax "$expected_bmax" --argjson workers "$expected_workers" '
+    --argjson n "$FINAL_NODE_COUNT" --argjson threshold "$expected_threshold" --argjson bmax "$expected_bmax" --argjson workers "$expected_workers" --argjson decode_workers "$FINAL_MAX_DECODE_WORKERS" '
     .version == "bloc-campaign-bundle-v1" and .source_sha == $source and
     .bloc_image == $bloc and .mempool_image == $mempool and .n == $n and
     .threshold == $threshold and .bmax == $bmax and
-    (if $workers == 1 then (.max_combine_workers // 1) == 1 else .max_combine_workers == $workers end)
+    (if $workers == 1 then (.max_combine_workers // 1) == 1 else .max_combine_workers == $workers end) and
+    (if $decode_workers == 1 then (.max_decode_workers // 1) == 1 else .max_decode_workers == $decode_workers end)
   ' "$manifest" >/dev/null || final_die "bundle identities do not match invocation" || return
-  jq -e --argjson workers "$expected_workers" '
+  jq -e --argjson workers "$expected_workers" --argjson decode_workers "$FINAL_MAX_DECODE_WORKERS" '
     if $workers == 1 then (.limits.max_combine_workers // 1) == 1
-    else .limits.max_combine_workers == $workers end
-  ' "$identity" >/dev/null || final_die "bundle identity combine workers do not match manifest" || return
+    else .limits.max_combine_workers == $workers end and
+    (if $decode_workers == 1 then (.limits.max_decode_workers // 1) == 1 else .limits.max_decode_workers == $decode_workers end)
+  ' "$identity" >/dev/null || final_die "bundle identity workers do not match manifest" || return
   FINAL_BMAX="$expected_bmax"
   FINAL_MAX_COMBINE_WORKERS="$expected_workers"
   if [[ -n "$FINAL_ACS_TRACE_SCHEMA" ]]; then
@@ -157,4 +162,5 @@ final_print_campaign_contract() {
   printf 'stream_mode=%s\n' "$FINAL_STREAM_MODE"
   printf 'bmax=%s\n' "$FINAL_BMAX"
   printf 'max_combine_workers=%s\n' "$FINAL_MAX_COMBINE_WORKERS"
+  printf 'max_decode_workers=%s\n' "$FINAL_MAX_DECODE_WORKERS"
 }

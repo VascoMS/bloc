@@ -494,6 +494,14 @@ readiness_slots="$(sed -n "s/.*--first-slot \([0-9][0-9]*\).*/\1/p" "$measuremen
   echo "readiness measurement reused or skipped slots: ${readiness_slots:-missing --first-slot}" >&2
   exit 1
 }
+FINAL_MAX_DECODE_WORKERS=2
+: >"$measurement_commands"
+final_execute_measurement "$measurement_slots_root"
+grep -Fq -- '--max-decode-workers 2' "$measurement_commands" || {
+  echo "measurement did not pass the validated decode-worker count to the evaluator" >&2
+  exit 1
+}
+FINAL_MAX_DECODE_WORKERS=1
 
 FINAL_BLOCKS=10 FINAL_REPETITIONS=1000 FINAL_WARMUPS=10
 : >"$measurement_commands"
@@ -653,7 +661,7 @@ make_fixture() {
   printf 'corpus\n' >"$root/bundle/encrypted-corpus.json"
   printf 'secret\n' >"$root/bundle/secrets/operator-0.json"
   chmod 600 "$root/bundle/secrets/operator-0.json"
-  printf '{"version":"bloc-campaign-bundle-v1","source_sha":"","bloc_image":"","mempool_image":"","n":4,"threshold":3,"bmax":128,"max_combine_workers":1,"public_config_id":"public","encrypted_corpus_id":"corpus","file_sha256":{}}\n' >"$root/bundle/bundle-manifest.json"
+  printf '{"version":"bloc-campaign-bundle-v1","source_sha":"","bloc_image":"","mempool_image":"","n":4,"threshold":3,"bmax":128,"max_combine_workers":1,"max_decode_workers":1,"public_config_id":"public","encrypted_corpus_id":"corpus","file_sha256":{}}\n' >"$root/bundle/bundle-manifest.json"
 }
 
 install_fakes() {
@@ -673,6 +681,7 @@ install_fakes() {
   FINAL_ACS_TRACE_SCHEMA=""
   FINAL_STREAM_MODE=fresh
   FINAL_MAX_COMBINE_WORKERS=1
+  FINAL_MAX_DECODE_WORKERS=1
   FINAL_FAIL_STAGE=""
 
   final_topology_prepare() { printf 'prepare\n' >>"$FINAL_EVENT_LOG"; }
@@ -692,15 +701,22 @@ install_fakes() {
     printf 'materialize\n' >>"$FINAL_EVENT_LOG"
     mkdir -p "$1/generated-public"
     local materialized_workers="$FINAL_MAX_COMBINE_WORKERS"
+    local materialized_decode_workers="$FINAL_MAX_DECODE_WORKERS"
     if [[ "$FINAL_FAIL_STAGE" == worker-frozen ]]; then
       jq '.max_combine_workers=1' "$1/frozen-inputs.json" >"$1/frozen-inputs.json.tmp"
       mv "$1/frozen-inputs.json.tmp" "$1/frozen-inputs.json"
     elif [[ "$FINAL_FAIL_STAGE" == worker-generated ]]; then
       materialized_workers=1
+    elif [[ "$FINAL_FAIL_STAGE" == decode-generated ]]; then
+      materialized_decode_workers=1
     fi
-    printf '{"limits":{"max_combine_workers":%s}}\n' "$materialized_workers" >"$1/generated-public/cluster.json"
+    if [[ "$FINAL_FAIL_STAGE" == decode-frozen ]]; then
+      jq '.max_decode_workers=1' "$1/frozen-inputs.json" >"$1/frozen-inputs.json.tmp"
+      mv "$1/frozen-inputs.json.tmp" "$1/frozen-inputs.json"
+    fi
+    printf '{"limits":{"max_combine_workers":%s,"max_decode_workers":%s}}\n' "$materialized_workers" "$materialized_decode_workers" >"$1/generated-public/cluster.json"
     printf 'crs\n' >"$1/generated-public/cluster.crs"
-    printf '{"max_combine_workers":%s}\n' "$materialized_workers" >"$1/generated-public/remote-eval.json"
+    printf '{"max_combine_workers":%s,"max_decode_workers":%s}\n' "$materialized_workers" "$materialized_decode_workers" >"$1/generated-public/remote-eval.json"
   }
   final_stage_hosts() { printf 'stage\n' >>"$FINAL_EVENT_LOG"; [[ "$FINAL_FAIL_STAGE" != checksum ]]; }
   final_pull_verify_images() { printf 'images\n' >>"$FINAL_EVENT_LOG"; [[ "$FINAL_FAIL_STAGE" != image ]]; }
@@ -734,10 +750,13 @@ run_case() {
   [[ "$batches" == 512 ]] && bmax=512
   local combine_workers=1
   [[ "$bmax" -eq 512 ]] && combine_workers=2
+  local decode_workers=1
+  [[ "$name" == decode-* ]] && decode_workers=2
   FINAL_MAX_COMBINE_WORKERS="$combine_workers"
+  FINAL_MAX_DECODE_WORKERS="$decode_workers"
   jq --arg source "$FINAL_SOURCE_SHA" --arg bloc "$FINAL_BLOC_IMAGE" --arg mempool "$FINAL_MEMPOOL_IMAGE" \
-    --argjson n "$nodes" --argjson threshold "$threshold" --argjson bmax "$bmax" --argjson workers "$combine_workers" \
-    '.source_sha=$source | .bloc_image=$bloc | .mempool_image=$mempool | .n=$n | .threshold=$threshold | .bmax=$bmax | .max_combine_workers=$workers' \
+    --argjson n "$nodes" --argjson threshold "$threshold" --argjson bmax "$bmax" --argjson workers "$combine_workers" --argjson decode_workers "$decode_workers" \
+    '.source_sha=$source | .bloc_image=$bloc | .mempool_image=$mempool | .n=$n | .threshold=$threshold | .bmax=$bmax | .max_combine_workers=$workers | .max_decode_workers=$decode_workers' \
     "$FINAL_BUNDLE_ROOT/bundle-manifest.json" >"$FINAL_BUNDLE_ROOT/bundle-manifest.json.tmp"
   mv "$FINAL_BUNDLE_ROOT/bundle-manifest.json.tmp" "$FINAL_BUNDLE_ROOT/bundle-manifest.json"
   status=0
@@ -789,6 +808,21 @@ if task6_selected mandatory-validation; then
     echo "B512 lifecycle frozen inputs omitted combine workers" >&2
     exit 1
   }
+  jq -e '.max_decode_workers == 1' "$extension_512_root/artifacts/manifest.json" >/dev/null || {
+    echo "historical B512 lifecycle forced decode workers to two" >&2
+    exit 1
+  }
+  decode_root="$(run_case decode-explicit extension-pilot off '' 0 '' persistent-lanes 512 4)"
+  jq -e '.max_decode_workers == 2' "$decode_root/artifacts/manifest.json" >/dev/null || {
+    echo "lifecycle manifest omitted explicit decode workers" >&2
+    exit 1
+  }
+  jq -e '.max_decode_workers == 2' "$decode_root/artifacts/frozen-inputs.json" >/dev/null || {
+    echo "lifecycle frozen inputs omitted explicit decode workers" >&2
+    exit 1
+  }
+  run_case decode-frozen extension-pilot off decode-frozen 1 '' persistent-lanes 512 4 >/dev/null
+  run_case decode-generated extension-pilot off decode-generated 1 '' persistent-lanes 512 4 >/dev/null
   run_case extension-512-frozen-drift extension-pilot off worker-frozen 1 '' persistent-lanes 512 4 >/dev/null
   run_case extension-512-generated-drift extension-pilot off worker-generated 1 '' persistent-lanes 512 4 >/dev/null
 

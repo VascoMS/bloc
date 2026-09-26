@@ -979,6 +979,9 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     if int(frozen.get("bmax", 0)) != expected_bmax:
         raise ValueError(f"{frozen_path}: frozen BMax mismatch")
     expected_combine_workers = 2 if expected_bmax == 512 else 1
+    expected_decode_workers = int(manifest.get("max_decode_workers", 1))
+    if expected_decode_workers < 1 or expected_decode_workers > 64:
+        raise ValueError(f"{manifest_path}: decode worker provenance is invalid")
 
     def require_combine_workers(payload, path, *, nested=False):
         value = payload.get("limits", {}).get("max_combine_workers") if nested else payload.get("max_combine_workers")
@@ -1000,15 +1003,40 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{context}: {field} provenance is invalid") from exc
 
+    def require_decode_workers(payload, path, *, nested=False):
+        value = payload.get("limits", {}).get("max_decode_workers") if nested else payload.get("max_decode_workers")
+        if value is None:
+            value = 1
+        try:
+            value = int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{path}: decode worker provenance is invalid") from exc
+        if value != expected_decode_workers:
+            raise ValueError(f"{path}: decode worker provenance mismatch")
+
+    def csv_decode_workers(row, field, context):
+        value = row.get(field)
+        if value in (None, ""):
+            return 1
+        try:
+            return int(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{context}: {field} decode worker provenance is invalid") from exc
+
     require_combine_workers(manifest, manifest_path)
     require_combine_workers(frozen, frozen_path)
+    require_decode_workers(frozen, frozen_path)
     bundle_path = phase_root / "bundle-manifest.json"
     if bundle_path.exists():
-        require_combine_workers(json.loads(bundle_path.read_text(encoding="utf-8-sig")), bundle_path)
+        bundle = json.loads(bundle_path.read_text(encoding="utf-8-sig"))
+        require_combine_workers(bundle, bundle_path)
+        require_decode_workers(bundle, bundle_path)
     elif expected_combine_workers == 2:
         raise ValueError(f"{bundle_path}: combine worker provenance is missing")
     require_combine_workers(cluster, cluster_path, nested=True)
     require_combine_workers(remote, remote_path)
+    require_decode_workers(cluster, cluster_path, nested=True)
+    require_decode_workers(remote, remote_path)
     file_hashes = frozen.get("file_sha256")
     required_hashes = {"cluster-identity.json", "cluster.crs", "encrypted-corpus.json"}
     if not isinstance(file_hashes, dict) or set(file_hashes) != required_hashes or any(
@@ -1023,15 +1051,19 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     placement = inventory.get("nodes", [])
     if len(placement) != nodes or {int(node["id"]) for node in placement} != set(range(nodes)):
         raise ValueError(f"{phase_root}: placement is incomplete")
+    deployment_vcpus = {"t3.small": 2}
+    node_vcpus = {}
     for node in placement:
         if node.get("instance_type") != "t3.small" or not node.get("region") or not node.get("zone"):
             raise ValueError(f"{phase_root}: placement is invalid")
+        node_vcpus[int(node["id"])] = deployment_vcpus[node["instance_type"]]
         if expected_topology == "same-az" and (node["region"], node["zone"]) != ("us-east-1", "us-east-1a"):
             raise ValueError(f"{phase_root}: same-AZ placement is invalid")
     if expected_topology == "three-region":
         regions = ["us-east-1", "eu-west-1", "eu-central-1"]
         if any(node["region"] != regions[int(node["id"]) % 3] for node in placement):
             raise ValueError(f"{phase_root}: three-region placement is invalid")
+    run_vcpus = min(node_vcpus.values())
 
     leaked = [path for path in phase_root.rglob("*") if path.is_file() and (path.name.startswith("operator-") or "secret" in path.name.lower() or "secrets" in path.parts)]
     if leaked:
@@ -1046,6 +1078,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         scenario_manifest_path = path.parent / "manifest.json"
         scenario_manifest = json.loads(scenario_manifest_path.read_text(encoding="utf-8-sig"))
         require_combine_workers(scenario_manifest, scenario_manifest_path)
+        require_decode_workers(scenario_manifest, scenario_manifest_path)
     success_by_run = {}
     for batch in batches:
         selected = [row for row in rows if int(row.get("batch_size", 0)) == batch]
@@ -1085,6 +1118,12 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
                 raise ValueError(f"batch {batch}: successful run combine worker count mismatch")
             if effective_workers == 0 and int(row.get("combine_us", 0)) != 0:
                 raise ValueError(f"batch {batch}: zero effective combine workers after combine work")
+            if csv_decode_workers(row, "max_decode_workers", f"batch {batch}") != expected_decode_workers:
+                raise ValueError(f"batch {batch}: run decode worker provenance mismatch")
+            effective_decode_workers = csv_decode_workers(row, "effective_decode_workers", f"batch {batch}")
+            selected_ciphertexts = int(row.get("selected_ciphertexts", 0))
+            if success and selected_ciphertexts > 0 and effective_decode_workers != min(expected_decode_workers, selected_ciphertexts, run_vcpus):
+                raise ValueError(f"batch {batch}: successful run effective decode worker count mismatch")
             if success and int(row.get("selected_ciphertexts", 0)) != batch:
                 raise ValueError(f"batch {batch}: successful row selected the wrong transaction count")
             if not success and row.get("outcome") not in {"failed", "timed_out"}:
@@ -1101,6 +1140,17 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
             raise ValueError("successful node combine worker count mismatch")
         if effective_workers == 0 and int(row.get("combine_us", 0)) != 0:
             raise ValueError("zero effective node combine workers after combine work")
+        if csv_decode_workers(row, "max_decode_workers", "node") != expected_decode_workers:
+            raise ValueError("node decode worker provenance mismatch")
+        effective_decode_workers = csv_decode_workers(row, "effective_decode_workers", "node")
+        run_id = row.get("run_id", "")
+        if success_by_run.get(run_id, False):
+            selected_ciphertexts = next((int(run.get("selected_ciphertexts", 0)) for run in rows if run.get("run_id", "") == run_id), 0)
+            node_id = int(row.get("node_id", -1))
+            if node_id not in node_vcpus:
+                raise ValueError("node decode worker provenance has an invalid node id")
+            if selected_ciphertexts > 0 and effective_decode_workers != min(expected_decode_workers, selected_ciphertexts, node_vcpus[node_id]):
+                raise ValueError("successful node effective decode worker count mismatch")
     for path in run_paths:
         assert_acs_trace_artifacts(path.parent, nodes, trace_schema, stream_mode)
     if expected_phase == "resource":

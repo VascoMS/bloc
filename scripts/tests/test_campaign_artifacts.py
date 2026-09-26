@@ -378,7 +378,7 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         self.temp.cleanup()
 
     def make_phase(self, phase="readiness-pilot", attempts=3, blocks_override=None, warmups_override=None,
-                   stream_mode="fresh", topology="same-az", nodes=4, batches=(8, 32, 128)):
+                   stream_mode="fresh", topology="same-az", nodes=4, batches=(8, 32, 128), decode_workers=1):
         root = self.root / phase
         root.mkdir(parents=True)
         blocks = blocks_override if blocks_override is not None else (1 if phase == "readiness-pilot" else 10)
@@ -390,6 +390,7 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         threshold = {4: 3, 7: 5, 10: 7}[nodes]
         bmax = 512 if tuple(batches) == (512,) else 128
         combine_workers = 2 if bmax == 512 else 1
+        effective_decode_workers = min(decode_workers, min(batches), 2)
         artifacts.write_json(root / "manifest.json", {
             "schema_version": "bloc-final-campaign-phase-v1", "status": "complete",
             "topology": topology, "phase": phase, "node_count": nodes,
@@ -403,12 +404,14 @@ class FinalCampaignArtifactTests(unittest.TestCase):
             "execution_mode": "persistent", "echo_mode": "broadcast",
             "selective_echo_enabled": False,
             "max_combine_workers": combine_workers,
+            "max_decode_workers": decode_workers,
         })
         artifacts.write_json(root / "frozen-inputs.json", {
             "version": "bloc-campaign-bundle-v1", "source_sha": source,
             "bloc_image": bloc, "mempool_image": mempool,
             "n": nodes, "threshold": threshold, "bmax": bmax,
             "max_combine_workers": combine_workers,
+            "max_decode_workers": decode_workers,
             "public_config_id": "public", "encrypted_corpus_id": "corpus",
             "file_sha256": {
                 "cluster-identity.json": "d" * 64,
@@ -421,15 +424,17 @@ class FinalCampaignArtifactTests(unittest.TestCase):
             "bloc_image": bloc, "mempool_image": mempool, "n": nodes,
             "threshold": threshold, "bmax": bmax,
             "max_combine_workers": combine_workers,
+            "max_decode_workers": decode_workers,
         })
         generated = root / "generated-public"
         generated.mkdir()
         artifacts.write_json(generated / "cluster.json", {
             "network": {"mode": "libp2p", "stream_mode": stream_mode},
-            "limits": {"max_combine_workers": combine_workers},
+            "limits": {"max_combine_workers": combine_workers, "max_decode_workers": decode_workers},
         })
         artifacts.write_json(generated / "remote-eval.json", {
             "stream_mode": stream_mode, "max_combine_workers": combine_workers,
+            "max_decode_workers": decode_workers,
         })
         regions = ["us-east-1", "eu-west-1", "eu-central-1"]
         artifacts.write_json(root / "inventory.json", {"nodes": [
@@ -443,9 +448,11 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         fields = ["run_id", "phase", "measurement_block", "block_iteration", "schedule_seed",
                   "planned_scenario_runs", "slot", "nodes", "batch_size", "stream_mode",
                   "max_combine_workers", "effective_combine_workers", "combine_us",
+                  "max_decode_workers", "effective_decode_workers",
                   "success", "consistent", "outcome", "timed_out", "selected_ciphertexts"]
         artifacts.write_json(scenario / "manifest.json", {
             "stream_mode": stream_mode, "max_combine_workers": combine_workers,
+            "max_decode_workers": decode_workers,
         })
         with (scenario / "run_measurements.csv").open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=fields); writer.writeheader()
@@ -459,6 +466,8 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                                          "nodes": str(nodes), "batch_size": str(batch), "stream_mode": stream_mode, "success": "true",
                                          "max_combine_workers": str(combine_workers),
                                          "effective_combine_workers": str(combine_workers), "combine_us": "1",
+                                         "max_decode_workers": str(decode_workers),
+                                         "effective_decode_workers": str(effective_decode_workers),
                                          "consistent": "true", "outcome": "completed", "timed_out": "false",
                                          "selected_ciphertexts": str(batch)})
         node_rows = []
@@ -470,6 +479,8 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                     "acs_trace_schema": "", "stream_mode": stream_mode,
                     "max_combine_workers": str(combine_workers),
                     "effective_combine_workers": str(combine_workers), "combine_us": "1",
+                    "max_decode_workers": str(decode_workers),
+                    "effective_decode_workers": str(effective_decode_workers),
                 })
         artifacts.write_csv(scenario / "node_measurements.csv", node_rows, list(node_rows[0]))
         return root
@@ -720,6 +731,31 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                 try:
                     mutate(root)
                     with self.assertRaisesRegex(ValueError, "combine worker"):
+                        artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_final_batch512_rejects_decode_worker_provenance_drift(self):
+        mutations = {
+            "final manifest decode workers": lambda root: self._change_json(root / "manifest.json", "max_decode_workers", 1),
+            "frozen decode workers": lambda root: self._change_json(root / "frozen-inputs.json", "max_decode_workers", 1),
+            "bundle decode workers": lambda root: self._change_json(root / "bundle-manifest.json", "max_decode_workers", 1),
+            "cluster decode workers": lambda root: self._change_nested_json(root / "generated-public/cluster.json", ("limits", "max_decode_workers"), 1),
+            "remote decode workers": lambda root: self._change_json(root / "generated-public/remote-eval.json", "max_decode_workers", 1),
+            "scenario decode workers": lambda root: self._change_json(next(root.glob("scenarios/**/manifest.json")), "max_decode_workers", 1),
+            "run decode workers": lambda root: self._change_csv_field(next(root.glob("scenarios/**/run_measurements.csv")), "max_decode_workers", "1"),
+            "run effective decode workers": lambda root: self._change_csv_field(next(root.glob("scenarios/**/run_measurements.csv")), "effective_decode_workers", "1"),
+            "node decode workers": lambda root: self._change_csv_field(next(root.glob("scenarios/**/node_measurements.csv")), "max_decode_workers", "1"),
+            "node effective decode workers": lambda root: self._change_csv_field(next(root.glob("scenarios/**/node_measurements.csv")), "effective_decode_workers", "1"),
+        }
+        for name, mutate in mutations.items():
+            with self.subTest(name=name):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=4, batches=(512,), decode_workers=2)
+                try:
+                    mutate(root)
+                    with self.assertRaisesRegex(ValueError, "decode worker"):
                         artifacts.assert_final_phase(root, "three-region", "extension-pilot")
                 finally:
                     shutil.rmtree(root)

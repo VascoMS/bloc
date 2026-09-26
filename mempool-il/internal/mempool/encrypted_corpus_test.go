@@ -177,6 +177,65 @@ func TestGenerateEncryptedCorpusRejectsInvalidCampaignIdentity(t *testing.T) {
 	}
 }
 
+func TestReadCorpusCampaignIdentityDecodeWorkerContract(t *testing.T) {
+	_, identityPath, _ := writeEncryptedCorpusTestCluster(t, 8, 4, 3)
+	data, err := os.ReadFile(identityPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var identity map[string]any
+	if err := json.Unmarshal(data, &identity); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name    string
+		mutate  func(map[string]any)
+		wantErr string
+	}{
+		{name: "explicit two accepted", mutate: func(map[string]any) {}},
+		{name: "historical omission defaults to one", mutate: func(value map[string]any) { delete(value["limits"].(map[string]any), "max_decode_workers") }},
+		{name: "explicit zero", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = 0 }, wantErr: "max_decode_workers"},
+		{name: "above bound", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = 65 }, wantErr: "max_decode_workers"},
+		{name: "unknown field", mutate: func(value map[string]any) { value["limits"].(map[string]any)["unrecognized"] = true }, wantErr: "unknown field"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			copyValue := make(map[string]any, len(identity))
+			for key, value := range identity {
+				copyValue[key] = value
+			}
+			limits := make(map[string]any, len(identity["limits"].(map[string]any)))
+			for key, value := range identity["limits"].(map[string]any) {
+				limits[key] = value
+			}
+			copyValue["limits"] = limits
+			test.mutate(copyValue)
+			mutated, err := json.Marshal(copyValue)
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(t.TempDir(), "campaign-identity.json")
+			if err := os.WriteFile(path, mutated, 0644); err != nil {
+				t.Fatal(err)
+			}
+			crs, err := os.ReadFile(filepath.Join(filepath.Dir(identityPath), "cluster.crs"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(filepath.Dir(path), "cluster.crs"), crs, 0644); err != nil {
+				t.Fatal(err)
+			}
+			_, err = readCorpusCampaignIdentity(path)
+			if test.wantErr == "" && err != nil {
+				t.Fatalf("read campaign identity: %v", err)
+			}
+			if test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)) {
+				t.Fatalf("identity error = %v, want %q", err, test.wantErr)
+			}
+		})
+	}
+}
+
 func TestGenerateEncryptedCorpusRejectsInsufficientCampaignShares(t *testing.T) {
 	_, identityPath, secretPaths := writeEncryptedCorpusTestCluster(t, 8, 4, 3)
 	_, err := GenerateEncryptedCorpus(EncryptedCorpusOptions{
@@ -323,6 +382,7 @@ func writeEncryptedCorpusTestCluster(t *testing.T, bmax, n, threshold int) (stri
 			"max_envelope_bytes":                 16777216,
 			"max_combine_attempts_per_sub_batch": 256,
 			"max_combine_workers":                2,
+			"max_decode_workers":                 2,
 		},
 		"operators": operators,
 	}

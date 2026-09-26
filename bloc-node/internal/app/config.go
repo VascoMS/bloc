@@ -118,6 +118,7 @@ func (limits *ResourceLimits) UnmarshalJSON(data []byte) error {
 		MaxEnvelopeBytes              *int `json:"max_envelope_bytes"`
 		MaxCombineAttemptsPerSubBatch *int `json:"max_combine_attempts_per_sub_batch"`
 		MaxCombineWorkers             *int `json:"max_combine_workers"`
+		MaxDecodeWorkers              *int `json:"max_decode_workers"`
 	}
 	var wire wireLimits
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -140,6 +141,10 @@ func (limits *ResourceLimits) UnmarshalJSON(data []byte) error {
 	if wire.MaxCombineWorkers != nil {
 		limits.MaxCombineWorkers = *wire.MaxCombineWorkers
 		limits.explicitZeroCombineWorkers = *wire.MaxCombineWorkers == 0
+	}
+	if wire.MaxDecodeWorkers != nil {
+		limits.MaxDecodeWorkers = *wire.MaxDecodeWorkers
+		limits.explicitZeroDecodeWorkers = *wire.MaxDecodeWorkers == 0
 	}
 	return nil
 }
@@ -216,6 +221,9 @@ func normalizeConfig(cfg *ConfigFile) {
 	if cfg.Limits.MaxCombineWorkers == 0 && !cfg.Limits.explicitZeroCombineWorkers {
 		cfg.Limits.MaxCombineWorkers = defaults.MaxCombineWorkers
 	}
+	if cfg.Limits.MaxDecodeWorkers == 0 && !cfg.Limits.explicitZeroDecodeWorkers {
+		cfg.Limits.MaxDecodeWorkers = defaults.MaxDecodeWorkers
+	}
 	for i := range cfg.Nodes {
 		normalizeNodeConfig(&cfg.Nodes[i])
 	}
@@ -285,6 +293,9 @@ func validateResourceLimits(limits ResourceLimits) error {
 	}
 	if limits.MaxCombineWorkers < 1 || limits.MaxCombineWorkers > absoluteMaxCombineWorkers {
 		return fmt.Errorf("limits.max_combine_workers must be in [1,%d]", absoluteMaxCombineWorkers)
+	}
+	if limits.MaxDecodeWorkers < 0 || limits.MaxDecodeWorkers > absoluteMaxDecodeWorkers || (limits.MaxDecodeWorkers == 0 && limits.explicitZeroDecodeWorkers) {
+		return fmt.Errorf("limits.max_decode_workers must be in [1,%d]", absoluteMaxDecodeWorkers)
 	}
 	return nil
 }

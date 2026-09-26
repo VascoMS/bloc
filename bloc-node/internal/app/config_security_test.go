@@ -316,6 +316,49 @@ func TestCombineWorkersConfigGenerationRequestedValue(t *testing.T) {
 	}
 }
 
+func TestDecodeWorkersConfigGenerationDefault(t *testing.T) {
+	dir := t.TempDir()
+	clusterPath := filepath.Join(dir, "cluster.json")
+	if err := genConfig([]string{
+		"--nodes", "4", "--threshold", "3", "--bmax", "8",
+		"--out", clusterPath,
+	}); err != nil {
+		t.Fatalf("gen config: %v", err)
+	}
+
+	raw, err := os.ReadFile(clusterPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document struct {
+		Limits map[string]int `json:"limits"`
+	}
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	if got := document.Limits["max_decode_workers"]; got != 1 {
+		t.Fatalf("generated max_decode_workers = %d, want 1", got)
+	}
+}
+
+func TestDecodeWorkersConfigGenerationRequestedValue(t *testing.T) {
+	dir := t.TempDir()
+	clusterPath := filepath.Join(dir, "cluster.json")
+	if err := genConfig([]string{
+		"--nodes", "4", "--threshold", "3", "--bmax", "8",
+		"--max-decode-workers", "2", "--out", clusterPath,
+	}); err != nil {
+		t.Fatalf("gen config: %v", err)
+	}
+	cfg, err := readConfig(clusterPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Limits.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("generated max_decode_workers = %d, want 2", got)
+	}
+}
+
 func TestCombineWorkersEC2ConfigDefault(t *testing.T) {
 	options, err := parseEC2ConfigOptions(nil)
 	if err != nil {
@@ -323,6 +366,16 @@ func TestCombineWorkersEC2ConfigDefault(t *testing.T) {
 	}
 	if got := options.Limits.MaxCombineWorkers; got != 1 {
 		t.Fatalf("EC2 max combine workers = %d, want 1", got)
+	}
+}
+
+func TestDecodeWorkersEC2ConfigDefault(t *testing.T) {
+	options, err := parseEC2ConfigOptions(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options.Limits.MaxDecodeWorkers; got != 1 {
+		t.Fatalf("EC2 max decode workers = %d, want 1", got)
 	}
 }
 

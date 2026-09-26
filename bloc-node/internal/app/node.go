@@ -704,13 +704,16 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	for _, item := range merged.Items {
 		encodedCiphertexts = append(encodedCiphertexts, item.Ciphertext)
 	}
-	decodedBatch, err := n.cluster.DecodeBatch(encodedCiphertexts)
+	decodedBatch, decodeStats, err := n.cluster.DecodeBatchBounded(encodedCiphertexts, be.DecodeOptions{
+		MaxWorkers: n.cfg.Limits.MaxDecodeWorkers,
+	})
+	ciphertextsAt := time.Now()
+	n.recordDecodeStats(decodeStats)
 	if err != nil {
 		log.Printf("decode ciphertext batch: %v", err)
 		n.markSlotFailed("decode")
 		return
 	}
-	ciphertextsAt := time.Now()
 	if decodedBatch.Len() == 0 {
 		n.finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, mergedAt, ciphertextsAt, agreed, merged)
 		return
@@ -1038,6 +1041,13 @@ func (n *Node) recordCombineStats(stats be.CombineStats) {
 	if n.observability != nil {
 		n.observability.recordShareSubsetAttempts(total)
 	}
+}
+
+func (n *Node) recordDecodeStats(stats be.DecodeStats) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.metrics.DecodeWorkersConfigured = stats.ConfiguredWorkers
+	n.metrics.DecodeWorkersEffective = stats.EffectiveWorkers
 }
 
 // finishFailedCombine releases the single-flight claim and reports whether a

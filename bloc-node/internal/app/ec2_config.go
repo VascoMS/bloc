@@ -94,7 +94,7 @@ func genEC2Config(args []string) error {
 }
 
 func parseEC2ConfigOptions(args []string) (ec2ConfigOptions, error) {
-	options := ec2ConfigOptions{Limits: ResourceLimits{MaxCombineWorkers: defaultMaxCombineWorkers}}
+	options := ec2ConfigOptions{Limits: ResourceLimits{MaxCombineWorkers: defaultMaxCombineWorkers, MaxDecodeWorkers: defaultMaxDecodeWorkers}}
 	fs := flag.NewFlagSet("gen-ec2-config", flag.ContinueOnError)
 	fs.StringVar(&options.InventoryPath, "inventory", "deploy/ec2/inventory.json", "EC2 inventory JSON from Terraform or scripts")
 	fs.StringVar(&options.ClusterOut, "cluster-out", "cluster.ec2.json", "output sidecar cluster config")
@@ -121,12 +121,18 @@ func parseEC2ConfigOptions(args []string) (ec2ConfigOptions, error) {
 	fs.IntVar(&options.Limits.MaxEnvelopeBytes, "max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
 	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "cumulative threshold-subset attempts per sub-batch")
 	fs.IntVar(&options.Limits.MaxCombineWorkers, "max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
+	fs.IntVar(&options.Limits.MaxDecodeWorkers, "max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
 	fs.StringVar(&options.PrometheusURL, "prometheus-url", "http://127.0.0.1:9090", "Prometheus URL to record in remote evaluator metadata")
 	fs.StringVar(&options.GrafanaURL, "grafana-url", "http://127.0.0.1:3000", "Grafana URL to record in remote evaluator metadata")
 	fs.StringVar(&options.ControllerURL, "controller-url", "", "optional controller URL or host label to record in metadata")
 	if err := fs.Parse(args); err != nil {
 		return ec2ConfigOptions{}, err
 	}
+	fs.Visit(func(flag *flag.Flag) {
+		if flag.Name == "max-decode-workers" && options.Limits.MaxDecodeWorkers == 0 {
+			options.Limits.explicitZeroDecodeWorkers = true
+		}
+	})
 	if options.CRSOut == "" {
 		options.CRSOut = filepath.Join(filepath.Dir(options.ClusterOut), "cluster.ec2.crs")
 	}

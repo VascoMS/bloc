@@ -98,7 +98,7 @@ func TestEvalSuiteOptionsEnableACSTrace(t *testing.T) {
 	}
 }
 
-func TestEvalSuiteCombineWorkersOptionsAndManifest(t *testing.T) {
+func TestEvalSuiteWorkersOptionsAndManifest(t *testing.T) {
 	defaults, err := parseEvalSuiteOptions(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -106,24 +106,33 @@ func TestEvalSuiteCombineWorkersOptionsAndManifest(t *testing.T) {
 	if got := defaults.MaxCombineWorkers; got != 1 {
 		t.Fatalf("default max combine workers = %d, want 1", got)
 	}
-	requested, err := parseEvalSuiteOptions([]string{"--max-combine-workers", "2"})
+	if got := defaults.MaxDecodeWorkers; got != 1 {
+		t.Fatalf("default max decode workers = %d, want 1", got)
+	}
+	requested, err := parseEvalSuiteOptions([]string{"--max-combine-workers", "2", "--max-decode-workers", "2"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := requested.MaxCombineWorkers; got != 2 {
 		t.Fatalf("requested max combine workers = %d, want 2", got)
 	}
+	if got := requested.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("requested max decode workers = %d, want 2", got)
+	}
 
-	data, err := json.Marshal(suiteManifest{MaxCombineWorkers: requested.MaxCombineWorkers})
+	data, err := json.Marshal(suiteManifest{MaxCombineWorkers: requested.MaxCombineWorkers, MaxDecodeWorkers: requested.MaxDecodeWorkers})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(data), `"max_combine_workers":2`) {
 		t.Fatalf("suite manifest missing max combine workers: %s", data)
 	}
+	if !strings.Contains(string(data), `"max_decode_workers":2`) {
+		t.Fatalf("suite manifest missing max decode workers: %s", data)
+	}
 }
 
-func TestEvalLocalCombineWorkersReachRunAndGeneratedConfig(t *testing.T) {
+func TestEvalLocalWorkersReachRunAndGeneratedConfig(t *testing.T) {
 	root := t.TempDir()
 	capturePath := filepath.Join(root, "args.txt")
 	fakeExecutable := filepath.Join(root, "bloc-node")
@@ -132,12 +141,15 @@ func TestEvalLocalCombineWorkersReachRunAndGeneratedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run, err := runLocalExperiment(fakeExecutable, filepath.Join(root, "run"), "run", 4, 3, 8, 8, 128, 21000, 1000, 1, 0, 0, 2, 24000, time.Second, "", false, streamModeFresh)
+	run, err := runLocalExperiment(fakeExecutable, filepath.Join(root, "run"), "run", 4, 3, 8, 8, 128, 21000, 1000, 1, 0, 0, 2, 2, 24000, time.Second, "", false, streamModeFresh)
 	if err == nil {
 		t.Fatal("fake gen-config unexpectedly succeeded")
 	}
 	if got := run.MaxCombineWorkers; got != 2 {
 		t.Fatalf("run max combine workers = %d, want 2", got)
+	}
+	if got := run.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("run max decode workers = %d, want 2", got)
 	}
 	data, readErr := os.ReadFile(capturePath)
 	if readErr != nil {
@@ -154,32 +166,45 @@ func TestEvalLocalCombineWorkersReachRunAndGeneratedConfig(t *testing.T) {
 	if !found {
 		t.Fatalf("generated config args omit max combine workers: %v", args)
 	}
+	found = false
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "--max-decode-workers" && args[i+1] == "2" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("generated config args omit max decode workers: %v", args)
+	}
 }
 
-func TestEvalPersistentCombineWorkersConfigValidation(t *testing.T) {
+func TestEvalPersistentWorkersConfigValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cluster.json")
 	config := struct {
 		Network NetworkConfig  `json:"network"`
 		Limits  ResourceLimits `json:"limits"`
 	}{
 		Network: NetworkConfig{Mode: "libp2p", StreamMode: streamModePersistentLanes},
-		Limits:  ResourceLimits{MaxCombineWorkers: 2},
+		Limits:  ResourceLimits{MaxCombineWorkers: 2, MaxDecodeWorkers: 2},
 	}
 	if err := writeJSONFile(path, config); err != nil {
 		t.Fatal(err)
 	}
-	if err := validatePersistentClusterConfig(path, streamModePersistentLanes, 2); err != nil {
+	if err := validatePersistentClusterConfig(path, streamModePersistentLanes, 2, 2); err != nil {
 		t.Fatalf("matching persistent config rejected: %v", err)
 	}
-	if err := validatePersistentClusterConfig(path, streamModePersistentLanes, 1); err == nil || !strings.Contains(err.Error(), "combine workers") {
+	if err := validatePersistentClusterConfig(path, streamModePersistentLanes, 1, 2); err == nil || !strings.Contains(err.Error(), "combine workers") {
 		t.Fatalf("worker mismatch error = %v", err)
 	}
 	legacyPath := filepath.Join(t.TempDir(), "cluster.json")
 	if err := os.WriteFile(legacyPath, []byte(`{"network":{"mode":"libp2p","stream_mode":"persistent-lanes"},"limits":{}}`), 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := validatePersistentClusterConfig(legacyPath, streamModePersistentLanes, 1); err != nil {
+	if err := validatePersistentClusterConfig(legacyPath, streamModePersistentLanes, 1, 1); err != nil {
 		t.Fatalf("legacy omitted combine workers did not default to one: %v", err)
+	}
+	if err := validatePersistentClusterConfig(path, streamModePersistentLanes, 2, 1); err == nil || !strings.Contains(err.Error(), "decode workers") {
+		t.Fatalf("decode worker mismatch error = %v", err)
 	}
 }
 
@@ -339,10 +364,10 @@ func TestRunMeasurementsRecordFixedConfiguration(t *testing.T) {
 	}
 }
 
-func TestEvalMeasurementCombineWorkersColumns(t *testing.T) {
+func TestEvalMeasurementWorkerColumns(t *testing.T) {
 	run := EvalRun{
-		RunID: "run", MaxCombineWorkers: 2,
-		Results: []Result{{NodeID: 0, Metrics: Metrics{CombineWorkersConfigured: 2, CombineWorkersEffective: 2}}},
+		RunID: "run", MaxCombineWorkers: 2, MaxDecodeWorkers: 2,
+		Results: []Result{{NodeID: 0, Metrics: Metrics{CombineWorkersConfigured: 2, CombineWorkersEffective: 2, DecodeWorkersConfigured: 2, DecodeWorkersEffective: 2}}},
 	}
 	for name, write := range map[string]func(string, []EvalRun) error{
 		"run":  writeRunMeasurements,
@@ -361,11 +386,23 @@ func TestEvalMeasurementCombineWorkersColumns(t *testing.T) {
 			for i, column := range records[0] {
 				columns[column] = i
 			}
+			if columns["max_decode_workers"] != columns["max_combine_workers"]+1 {
+				t.Fatalf("max_decode_workers must immediately follow max_combine_workers: %v", records[0])
+			}
+			if columns["effective_decode_workers"] != columns["effective_combine_workers"]+1 {
+				t.Fatalf("effective_decode_workers must immediately follow effective_combine_workers: %v", records[0])
+			}
 			if got := records[1][columns["max_combine_workers"]]; got != "2" {
 				t.Fatalf("max_combine_workers = %q, want 2", got)
 			}
 			if got := records[1][columns["effective_combine_workers"]]; got != "2" {
 				t.Fatalf("effective_combine_workers = %q, want 2", got)
+			}
+			if got := records[1][columns["max_decode_workers"]]; got != "2" {
+				t.Fatalf("max_decode_workers = %q, want 2", got)
+			}
+			if got := records[1][columns["effective_decode_workers"]]; got != "2" {
+				t.Fatalf("effective_decode_workers = %q, want 2", got)
 			}
 		})
 	}

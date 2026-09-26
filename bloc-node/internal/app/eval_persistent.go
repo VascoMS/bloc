@@ -262,7 +262,7 @@ func startPersistentCluster(self, outDir, configBase string, options suiteOption
 			measurement.Error = err.Error()
 			return nil, measurement, err
 		}
-		args := []string{"gen-config", "--nodes", strconv.Itoa(scenario.Nodes), "--threshold", strconv.Itoa(scenario.Threshold), "--bmax", strconv.Itoa(options.BMax), "--slot", strconv.FormatUint(initialSlot, 10), "--base-http-port", strconv.Itoa(options.BasePort + 1000), "--base-p2p-port", strconv.Itoa(options.BasePort + 2000), "--default-tx-gas", strconv.FormatUint(options.TxGas, 10), "--cluster-id", fmt.Sprintf("%s-n%d", options.ExperimentID, scenario.Nodes), "--stream-mode", options.StreamMode, "--max-combine-workers", strconv.Itoa(options.MaxCombineWorkers), "--out", configPath}
+		args := []string{"gen-config", "--nodes", strconv.Itoa(scenario.Nodes), "--threshold", strconv.Itoa(scenario.Threshold), "--bmax", strconv.Itoa(options.BMax), "--slot", strconv.FormatUint(initialSlot, 10), "--base-http-port", strconv.Itoa(options.BasePort + 1000), "--base-p2p-port", strconv.Itoa(options.BasePort + 2000), "--default-tx-gas", strconv.FormatUint(options.TxGas, 10), "--cluster-id", fmt.Sprintf("%s-n%d", options.ExperimentID, scenario.Nodes), "--stream-mode", options.StreamMode, "--max-combine-workers", strconv.Itoa(options.MaxCombineWorkers), "--max-decode-workers", strconv.Itoa(options.MaxDecodeWorkers), "--out", configPath}
 		if options.ACSTrace {
 			args = append(args, "--acs-trace")
 		}
@@ -278,7 +278,7 @@ func startPersistentCluster(self, outDir, configBase string, options suiteOption
 		measurement.Error = err.Error()
 		return nil, measurement, err
 	}
-	if err := validatePersistentClusterConfig(configPath, options.StreamMode, options.MaxCombineWorkers); err != nil {
+	if err := validatePersistentClusterConfig(configPath, options.StreamMode, options.MaxCombineWorkers, options.MaxDecodeWorkers); err != nil {
 		measurement.Error = err.Error()
 		return nil, measurement, err
 	}
@@ -333,10 +333,10 @@ func startPersistentCluster(self, outDir, configBase string, options suiteOption
 }
 
 func validateClusterConfigStreamMode(path, expected string) error {
-	return validatePersistentClusterConfig(path, expected, 0)
+	return validatePersistentClusterConfig(path, expected, 0, 0)
 }
 
-func validatePersistentClusterConfig(path, expectedStreamMode string, expectedCombineWorkers int) error {
+func validatePersistentClusterConfig(path, expectedStreamMode string, expectedCombineWorkers, expectedDecodeWorkers int) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return fmt.Errorf("read cluster config stream mode: %w", err)
@@ -360,6 +360,12 @@ func validatePersistentClusterConfig(path, expectedStreamMode string, expectedCo
 	}
 	if expectedCombineWorkers > 0 && config.Limits.MaxCombineWorkers != expectedCombineWorkers {
 		return fmt.Errorf("cluster config combine workers %d does not match evaluator combine workers %d", config.Limits.MaxCombineWorkers, expectedCombineWorkers)
+	}
+	if config.Limits.MaxDecodeWorkers == 0 && !config.Limits.explicitZeroDecodeWorkers {
+		config.Limits.MaxDecodeWorkers = defaultMaxDecodeWorkers
+	}
+	if expectedDecodeWorkers > 0 && config.Limits.MaxDecodeWorkers != expectedDecodeWorkers {
+		return fmt.Errorf("cluster config decode workers %d does not match evaluator decode workers %d", config.Limits.MaxDecodeWorkers, expectedDecodeWorkers)
 	}
 	return nil
 }
@@ -388,7 +394,7 @@ func validatePersistentCorpusConfig(path string, scenario evalScenario, provenan
 }
 
 func (c *persistentCluster) runSlot(outDir, runID string, scenario evalScenario, phase string, iteration, orderIndex int, slotID uint64, corpus []evalSubmission, options suiteOptions) (EvalRun, error) {
-	run := EvalRun{RunID: runID, ScenarioID: scenario.ID, Phase: phase, Iteration: iteration, OrderIndex: orderIndex, Slot: slotID, ClusterGeneration: c.generation, Nodes: scenario.Nodes, Threshold: scenario.Threshold, BMax: options.BMax, BatchSize: scenario.BatchSize, TxSize: options.TxSize, TxGas: options.TxGas, TxSource: options.TxSource, MaxCombineWorkers: options.MaxCombineWorkers, Network: scenario.Network, StreamMode: options.StreamMode, StartedAt: time.Now(), Results: []Result{}}
+	run := EvalRun{RunID: runID, ScenarioID: scenario.ID, Phase: phase, Iteration: iteration, OrderIndex: orderIndex, Slot: slotID, ClusterGeneration: c.generation, Nodes: scenario.Nodes, Threshold: scenario.Threshold, BMax: options.BMax, BatchSize: scenario.BatchSize, TxSize: options.TxSize, TxGas: options.TxGas, TxSource: options.TxSource, MaxCombineWorkers: options.MaxCombineWorkers, MaxDecodeWorkers: options.MaxDecodeWorkers, Network: scenario.Network, StreamMode: options.StreamMode, StartedAt: time.Now(), Results: []Result{}}
 	if options.TxSource == "mock-encrypted-corpus" {
 		identity := corpusIdentityForCount(options.CorpusByNodes[scenario.Nodes], scenario.BatchSize)
 		run.Corpus = &identity

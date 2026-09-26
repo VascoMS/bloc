@@ -189,11 +189,14 @@ func TestReadRemoteEvalConfigSupportsEndpointShortcut(t *testing.T) {
 	if cfg.MaxCombineWorkers != 1 {
 		t.Fatalf("legacy remote max combine workers = %d, want 1", cfg.MaxCombineWorkers)
 	}
+	if cfg.MaxDecodeWorkers != 1 {
+		t.Fatalf("legacy remote max decode workers = %d, want 1", cfg.MaxDecodeWorkers)
+	}
 }
 
-func TestRemoteEvalCombineWorkersExplicitValue(t *testing.T) {
+func TestRemoteEvalWorkersExplicitValue(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "remote.json")
-	if err := os.WriteFile(path, []byte(`{"endpoints":["http://node-a"],"max_combine_workers":2}`), 0644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"endpoints":["http://node-a"],"max_combine_workers":2,"max_decode_workers":2}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := readRemoteEvalConfig(path)
@@ -202,6 +205,19 @@ func TestRemoteEvalCombineWorkersExplicitValue(t *testing.T) {
 	}
 	if got := cfg.MaxCombineWorkers; got != 2 {
 		t.Fatalf("remote max combine workers = %d, want 2", got)
+	}
+	if got := cfg.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("remote max decode workers = %d, want 2", got)
+	}
+}
+
+func TestRemoteEvalDecodeWorkersRejectExplicitZero(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "remote.json")
+	if err := os.WriteFile(path, []byte(`{"endpoints":["http://node-a"],"max_decode_workers":0}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRemoteEvalConfig(path); err == nil || !strings.Contains(err.Error(), "max_decode_workers") {
+		t.Fatalf("explicit zero max decode workers error = %v", err)
 	}
 }
 

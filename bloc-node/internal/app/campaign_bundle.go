@@ -41,6 +41,7 @@ type campaignBundleManifest struct {
 	Threshold               int               `json:"threshold"`
 	BMax                    int               `json:"bmax"`
 	MaxCombineWorkers       int               `json:"max_combine_workers,omitempty"`
+	MaxDecodeWorkers        int               `json:"max_decode_workers,omitempty"`
 	PublicConfigID          string            `json:"public_config_id"`
 	PlaintextMasterCorpusID string            `json:"plaintext_master_corpus_id"`
 	PlaintextPrefixSetIDs   map[string]string `json:"plaintext_prefix_set_ids"`
@@ -104,6 +105,7 @@ func buildCampaignBundleManifest(root, sourceSHA, blocImage, mempoolImage string
 		Threshold:               bundle.Identity.Threshold,
 		BMax:                    bundle.Identity.BMax,
 		MaxCombineWorkers:       bundle.Identity.Limits.MaxCombineWorkers,
+		MaxDecodeWorkers:        bundle.Identity.Limits.MaxDecodeWorkers,
 		PublicConfigID:          bundle.Corpus.PublicConfigID,
 		PlaintextMasterCorpusID: bundle.Corpus.PlaintextMasterCorpusID,
 		PlaintextPrefixSetIDs:   cloneStringMap(bundle.Corpus.PlaintextPrefixSetIDs),
@@ -171,6 +173,7 @@ func decodeCampaignBundleManifest(data []byte) (campaignBundleManifest, error) {
 	}
 	var workerPresence struct {
 		MaxCombineWorkers *int `json:"max_combine_workers"`
+		MaxDecodeWorkers  *int `json:"max_decode_workers"`
 	}
 	if err := json.Unmarshal(data, &workerPresence); err != nil {
 		return campaignBundleManifest{}, fmt.Errorf("decode campaign bundle worker provenance: %w", err)
@@ -179,6 +182,11 @@ func decodeCampaignBundleManifest(data []byte) (campaignBundleManifest, error) {
 		manifest.MaxCombineWorkers = defaultMaxCombineWorkers
 	} else if manifest.MaxCombineWorkers < 1 || manifest.MaxCombineWorkers > absoluteMaxCombineWorkers {
 		return campaignBundleManifest{}, fmt.Errorf("campaign bundle max combine workers must be in [1,%d]", absoluteMaxCombineWorkers)
+	}
+	if workerPresence.MaxDecodeWorkers == nil {
+		manifest.MaxDecodeWorkers = defaultMaxDecodeWorkers
+	} else if manifest.MaxDecodeWorkers < 1 || manifest.MaxDecodeWorkers > absoluteMaxDecodeWorkers {
+		return campaignBundleManifest{}, fmt.Errorf("campaign bundle max decode workers must be in [1,%d]", absoluteMaxDecodeWorkers)
 	}
 	return manifest, nil
 }
@@ -362,6 +370,9 @@ func compareCampaignBundleManifests(got, want campaignBundleManifest) error {
 	}
 	if got.MaxCombineWorkers != want.MaxCombineWorkers {
 		return fmt.Errorf("campaign combine workers mismatch: got %d, want %d", got.MaxCombineWorkers, want.MaxCombineWorkers)
+	}
+	if got.MaxDecodeWorkers != want.MaxDecodeWorkers {
+		return fmt.Errorf("campaign decode workers mismatch: got %d, want %d", got.MaxDecodeWorkers, want.MaxDecodeWorkers)
 	}
 	if !reflect.DeepEqual(got, want) {
 		return fmt.Errorf("campaign bundle manifest does not match frozen public inputs")

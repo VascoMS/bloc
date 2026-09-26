@@ -47,6 +47,7 @@ type remoteEvalConfig struct {
 	Threshold         int               `json:"threshold,omitempty"`
 	BMax              int               `json:"bmax,omitempty"`
 	MaxCombineWorkers int               `json:"max_combine_workers,omitempty"`
+	MaxDecodeWorkers  int               `json:"max_decode_workers,omitempty"`
 	Network           string            `json:"network,omitempty"`
 	StreamMode        string            `json:"stream_mode,omitempty"`
 	Deployment        map[string]string `json:"deployment,omitempty"`
@@ -138,6 +139,7 @@ func evalRemote(args []string) error {
 		Seed:                options.Seed,
 		BMax:                cfg.BMax,
 		MaxCombineWorkers:   cfg.MaxCombineWorkers,
+		MaxDecodeWorkers:    cfg.MaxDecodeWorkers,
 		TxSize:              options.TxSize,
 		TxGas:               options.TxGas,
 		TxSource:            options.TxSource,
@@ -335,6 +337,12 @@ func readRemoteEvalConfig(path string) (remoteEvalConfig, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return remoteEvalConfig{}, err
 	}
+	var workerPresence struct {
+		MaxDecodeWorkers *int `json:"max_decode_workers"`
+	}
+	if err := json.Unmarshal(data, &workerPresence); err != nil {
+		return remoteEvalConfig{}, err
+	}
 	if len(cfg.Nodes) == 0 {
 		for id, endpoint := range cfg.Endpoints {
 			cfg.Nodes = append(cfg.Nodes, remoteEvalNode{ID: id, URL: endpoint})
@@ -345,6 +353,12 @@ func readRemoteEvalConfig(path string) (remoteEvalConfig, error) {
 	}
 	if cfg.MaxCombineWorkers < 1 || cfg.MaxCombineWorkers > absoluteMaxCombineWorkers {
 		return remoteEvalConfig{}, fmt.Errorf("max_combine_workers must be in [1,%d]", absoluteMaxCombineWorkers)
+	}
+	if workerPresence.MaxDecodeWorkers == nil {
+		cfg.MaxDecodeWorkers = defaultMaxDecodeWorkers
+	}
+	if cfg.MaxDecodeWorkers < 1 || cfg.MaxDecodeWorkers > absoluteMaxDecodeWorkers {
+		return remoteEvalConfig{}, fmt.Errorf("max_decode_workers must be in [1,%d]", absoluteMaxDecodeWorkers)
 	}
 	if len(cfg.Nodes) == 0 {
 		return remoteEvalConfig{}, fmt.Errorf("remote config requires nodes or endpoints")
@@ -392,7 +406,7 @@ func waitForRemoteHTTP(client *http.Client, nodes []remoteEvalNode, timeout time
 }
 
 func runRemoteSlot(client *http.Client, outDir, runID string, cfg remoteEvalConfig, scenario evalScenario, phase string, iteration, orderIndex int, slotID uint64, corpus []evalSubmission, options remoteEvalOptions, prepare bool) (EvalRun, error) {
-	run := EvalRun{RunID: runID, ScenarioID: scenario.ID, Phase: phase, Iteration: iteration, OrderIndex: orderIndex, Slot: slotID, Nodes: scenario.Nodes, Threshold: scenario.Threshold, BMax: cfg.BMax, BatchSize: scenario.BatchSize, TxSize: options.TxSize, TxGas: options.TxGas, TxSource: options.TxSource, MaxCombineWorkers: cfg.MaxCombineWorkers, Network: scenario.Network, StreamMode: cfg.StreamMode, StartedAt: time.Now(), Results: []Result{}}
+	run := EvalRun{RunID: runID, ScenarioID: scenario.ID, Phase: phase, Iteration: iteration, OrderIndex: orderIndex, Slot: slotID, Nodes: scenario.Nodes, Threshold: scenario.Threshold, BMax: cfg.BMax, BatchSize: scenario.BatchSize, TxSize: options.TxSize, TxGas: options.TxGas, TxSource: options.TxSource, MaxCombineWorkers: cfg.MaxCombineWorkers, MaxDecodeWorkers: cfg.MaxDecodeWorkers, Network: scenario.Network, StreamMode: cfg.StreamMode, StartedAt: time.Now(), Results: []Result{}}
 	if options.TxSource == "mock-encrypted-corpus" {
 		identity := corpusIdentityForCount(cfg.Corpus, scenario.BatchSize)
 		run.Corpus = &identity

@@ -51,7 +51,7 @@ func TestBuildCampaignIdentityContainsNoDeploymentAddresses(t *testing.T) {
 	}
 }
 
-func TestBuildCampaignIdentityDefaultsOmittedProgrammaticCombineWorkers(t *testing.T) {
+func TestBuildCampaignIdentityDefaultsOmittedProgrammaticWorkers(t *testing.T) {
 	identity, _, _, err := buildCampaignIdentity(campaignIdentityOptions{
 		ClusterID: "final-n4",
 		N:         4,
@@ -73,6 +73,9 @@ func TestBuildCampaignIdentityDefaultsOmittedProgrammaticCombineWorkers(t *testi
 	if got := identity.Limits.MaxCombineWorkers; got != defaultMaxCombineWorkers {
 		t.Fatalf("programmatic max combine workers = %d, want %d", got, defaultMaxCombineWorkers)
 	}
+	if got := identity.Limits.MaxDecodeWorkers; got != defaultMaxDecodeWorkers {
+		t.Fatalf("programmatic max decode workers = %d, want %d", got, defaultMaxDecodeWorkers)
+	}
 }
 
 func TestCampaignIdentityCombineWorkersFlag(t *testing.T) {
@@ -83,6 +86,7 @@ func TestCampaignIdentityCombineWorkersFlag(t *testing.T) {
 		"--threshold", "3",
 		"--bmax", "8",
 		"--max-combine-workers", "2",
+		"--max-decode-workers", "2",
 		"--identity-out", filepath.Join(root, "cluster-identity.json"),
 		"--crs-out", filepath.Join(root, "cluster.crs"),
 		"--secrets-dir", filepath.Join(root, "secrets"),
@@ -97,9 +101,12 @@ func TestCampaignIdentityCombineWorkersFlag(t *testing.T) {
 	if got := identity.Limits.MaxCombineWorkers; got != 2 {
 		t.Fatalf("campaign identity max combine workers = %d, want 2", got)
 	}
+	if got := identity.Limits.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("campaign identity max decode workers = %d, want 2", got)
+	}
 }
 
-func TestCampaignIdentityCombineWorkersOmissionDefaultsToOne(t *testing.T) {
+func TestCampaignIdentityWorkersOmissionDefaultsToOne(t *testing.T) {
 	_, identityPath, _, _ := generateCampaignIdentityFixture(t)
 	data, err := os.ReadFile(identityPath)
 	if err != nil {
@@ -111,6 +118,7 @@ func TestCampaignIdentityCombineWorkersOmissionDefaultsToOne(t *testing.T) {
 	}
 	limits := document["limits"].(map[string]any)
 	delete(limits, "max_combine_workers")
+	delete(limits, "max_decode_workers")
 	writeCampaignIdentityJSON(t, identityPath, document, 0644)
 
 	identity, _, err := readCampaignIdentity(identityPath)
@@ -119,6 +127,9 @@ func TestCampaignIdentityCombineWorkersOmissionDefaultsToOne(t *testing.T) {
 	}
 	if got := identity.Limits.MaxCombineWorkers; got != 1 {
 		t.Fatalf("legacy campaign identity max combine workers = %d, want 1", got)
+	}
+	if got := identity.Limits.MaxDecodeWorkers; got != 1 {
+		t.Fatalf("legacy campaign identity max decode workers = %d, want 1", got)
 	}
 }
 

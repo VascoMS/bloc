@@ -65,9 +65,15 @@ func genCampaignIdentity(args []string) error {
 	fs.IntVar(&options.Limits.MaxEnvelopeBytes, "max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
 	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "maximum threshold subset attempts")
 	fs.IntVar(&options.Limits.MaxCombineWorkers, "max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
+	fs.IntVar(&options.Limits.MaxDecodeWorkers, "max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	fs.Visit(func(flag *flag.Flag) {
+		if flag.Name == "max-decode-workers" && options.Limits.MaxDecodeWorkers == 0 {
+			options.Limits.explicitZeroDecodeWorkers = true
+		}
+	})
 	if strings.TrimSpace(options.IdentityOut) == "" || strings.TrimSpace(options.CRSOut) == "" || strings.TrimSpace(options.SecretsDir) == "" {
 		return fmt.Errorf("--identity-out, --crs-out, and --secrets-dir are required")
 	}
@@ -125,6 +131,9 @@ func buildCampaignIdentity(options campaignIdentityOptions) (campaignIdentity, [
 	}
 	if options.Limits.MaxCombineWorkers == 0 {
 		options.Limits.MaxCombineWorkers = defaultMaxCombineWorkers
+	}
+	if options.Limits.MaxDecodeWorkers == 0 && !options.Limits.explicitZeroDecodeWorkers {
+		options.Limits.MaxDecodeWorkers = defaultMaxDecodeWorkers
 	}
 	if err := validateResourceLimits(options.Limits); err != nil {
 		return campaignIdentity{}, nil, nil, err
@@ -207,6 +216,9 @@ func readCampaignIdentity(path string) (campaignIdentity, []byte, error) {
 	}
 	if identity.Limits.MaxCombineWorkers == 0 && !identity.Limits.explicitZeroCombineWorkers {
 		identity.Limits.MaxCombineWorkers = defaultMaxCombineWorkers
+	}
+	if identity.Limits.MaxDecodeWorkers == 0 && !identity.Limits.explicitZeroDecodeWorkers {
+		identity.Limits.MaxDecodeWorkers = defaultMaxDecodeWorkers
 	}
 	if err := validateCampaignIdentity(identity); err != nil {
 		return campaignIdentity{}, nil, err

@@ -57,13 +57,14 @@ func TestMaterializeCampaignConfigPreservesFrozenInputsAcrossTopologies(t *testi
 	}
 }
 
-func TestCampaignMaterializeCombineWorkersReachPublicAndRemoteConfigs(t *testing.T) {
+func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 	crsPath := filepath.Join(t.TempDir(), "cluster.crs")
 	if err := os.WriteFile(crsPath, []byte("validated fixture CRS"), 0644); err != nil {
 		t.Fatal(err)
 	}
 	limits := defaultResourceLimits()
 	limits.MaxCombineWorkers = 2
+	limits.MaxDecodeWorkers = 2
 	bundle := campaignBundle{
 		CRSPath: crsPath,
 		Identity: campaignIdentity{
@@ -73,7 +74,7 @@ func TestCampaignMaterializeCombineWorkersReachPublicAndRemoteConfigs(t *testing
 				{ID: 2, P2PPeerID: "peer-2"}, {ID: 3, P2PPeerID: "peer-3"},
 			},
 		},
-		Manifest: campaignBundleManifest{MaxCombineWorkers: 2},
+		Manifest: campaignBundleManifest{MaxCombineWorkers: 2, MaxDecodeWorkers: 2},
 		Corpus: corpusProvenance{
 			PublicConfigID: "public", PlaintextMasterCorpusID: "plaintext",
 			EncryptedCorpusID: "encrypted", EncryptedPrefixSetIDs: map[string]string{"512": "prefix"},
@@ -93,6 +94,12 @@ func TestCampaignMaterializeCombineWorkersReachPublicAndRemoteConfigs(t *testing
 	}
 	if got := remote.MaxCombineWorkers; got != 2 {
 		t.Fatalf("remote config max combine workers = %d, want 2", got)
+	}
+	if got := cluster.Limits.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("public config max decode workers = %d, want 2", got)
+	}
+	if got := remote.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("remote config max decode workers = %d, want 2", got)
 	}
 }
 

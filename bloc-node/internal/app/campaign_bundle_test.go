@@ -40,13 +40,14 @@ func TestBuildAndLoadCampaignBundle(t *testing.T) {
 	}
 }
 
-func TestCampaignBundleCombineWorkersBoundAndCompatible(t *testing.T) {
+func TestCampaignBundleWorkersBoundAndCompatible(t *testing.T) {
 	// Worker provenance is independent of the quadratic-size public CRS. Keep
 	// this unit fixture small so the complete race suite remains practical; the
 	// explicit B=512 omission contract below uses manifest-only data, while B=512
 	// cryptography is covered by the dedicated BTE and evaluator smoke tests.
 	parallelRoot := writeCampaignBundleFixture(t, 4, 3, 128)
 	setCampaignBundleCombineWorkers(t, parallelRoot, 2)
+	setCampaignBundleDecodeWorkers(t, parallelRoot, 2)
 	parallelManifest, err := buildCampaignBundleManifest(parallelRoot, testCampaignSourceSHA, testCampaignBlocImage, testCampaignMempoolImage)
 	if err != nil {
 		t.Fatal(err)
@@ -54,13 +55,19 @@ func TestCampaignBundleCombineWorkersBoundAndCompatible(t *testing.T) {
 	if got := parallelManifest.MaxCombineWorkers; got != 2 {
 		t.Fatalf("manifest max combine workers = %d, want 2", got)
 	}
-	writeCampaignBundleManifestForTest(t, parallelRoot, parallelManifest, true)
+	if got := parallelManifest.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("manifest max decode workers = %d, want 2", got)
+	}
+	writeCampaignBundleManifestForTest(t, parallelRoot, parallelManifest, true, true)
 	bundle, err := loadCampaignBundle(parallelRoot)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bundle.Manifest.MaxCombineWorkers != 2 || bundle.Identity.Limits.MaxCombineWorkers != 2 {
 		t.Fatalf("parallel worker binding lost: manifest=%d identity=%d", bundle.Manifest.MaxCombineWorkers, bundle.Identity.Limits.MaxCombineWorkers)
+	}
+	if bundle.Manifest.MaxDecodeWorkers != 2 || bundle.Identity.Limits.MaxDecodeWorkers != 2 {
+		t.Fatalf("parallel decode worker binding lost: manifest=%d identity=%d", bundle.Manifest.MaxDecodeWorkers, bundle.Identity.Limits.MaxDecodeWorkers)
 	}
 
 	t.Run("mismatch", func(t *testing.T) {
@@ -71,10 +78,23 @@ func TestCampaignBundleCombineWorkersBoundAndCompatible(t *testing.T) {
 		}
 	})
 
+	t.Run("decode-manifest-two-versus-identity-one", func(t *testing.T) {
+		root := writeCampaignBundleFixture(t, 4, 3, 128)
+		manifest, err := buildCampaignBundleManifest(root, testCampaignSourceSHA, testCampaignBlocImage, testCampaignMempoolImage)
+		if err != nil {
+			t.Fatal(err)
+		}
+		manifest.MaxDecodeWorkers = 2
+		writeCampaignBundleManifestForTest(t, root, manifest, true, true)
+		if _, err := loadCampaignBundle(root); err == nil || !strings.Contains(err.Error(), "campaign decode workers mismatch") {
+			t.Fatalf("decode worker mismatch error = %v", err)
+		}
+	})
+
 	t.Run("new-b512-omission", func(t *testing.T) {
 		want := parallelManifest
 		want.BMax = 512
-		got, err := decodeCampaignBundleManifest(campaignBundleManifestBytesForTest(t, want, false))
+		got, err := decodeCampaignBundleManifest(campaignBundleManifestBytesForTest(t, want, false, true))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -87,12 +107,16 @@ func TestCampaignBundleCombineWorkersBoundAndCompatible(t *testing.T) {
 		want := parallelManifest
 		want.BMax = 128
 		want.MaxCombineWorkers = 1
-		got, err := decodeCampaignBundleManifest(campaignBundleManifestBytesForTest(t, want, false))
+		want.MaxDecodeWorkers = 1
+		got, err := decodeCampaignBundleManifest(campaignBundleManifestBytesForTest(t, want, false, false))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if got.MaxCombineWorkers != 1 {
 			t.Fatalf("historical max combine workers = %d, want 1", got.MaxCombineWorkers)
+		}
+		if got.MaxDecodeWorkers != 1 {
+			t.Fatalf("historical max decode workers = %d, want 1", got.MaxDecodeWorkers)
 		}
 		if err := compareCampaignBundleManifests(got, want); err != nil {
 			t.Fatalf("historical omission did not match identity default one: %v", err)
@@ -388,29 +412,47 @@ func setCampaignBundleCombineWorkers(t *testing.T, root string, workers int) {
 	}
 }
 
-func writeCampaignBundleManifestForTest(t *testing.T, root string, manifest campaignBundleManifest, includeWorkers bool) {
+func setCampaignBundleDecodeWorkers(t *testing.T, root string, workers int) {
+	t.Helper()
+	path := filepath.Join(root, campaignBundleIdentityFile)
+	identity, _, err := readCampaignIdentity(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.Limits.MaxDecodeWorkers = workers
+	if err := writeJSONFileAtomic(path, identity, 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeCampaignBundleManifestForTest(t *testing.T, root string, manifest campaignBundleManifest, includeCombineWorkers, includeDecodeWorkers bool) {
 	t.Helper()
 	path := filepath.Join(root, campaignBundleManifestFile)
-	data := campaignBundleManifestBytesForTest(t, manifest, includeWorkers)
+	data := campaignBundleManifestBytesForTest(t, manifest, includeCombineWorkers, includeDecodeWorkers)
 	if err := os.WriteFile(path, append(data, '\n'), 0644); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func campaignBundleManifestBytesForTest(t *testing.T, manifest campaignBundleManifest, includeWorkers bool) []byte {
+func campaignBundleManifestBytesForTest(t *testing.T, manifest campaignBundleManifest, includeCombineWorkers, includeDecodeWorkers bool) []byte {
 	t.Helper()
 	data, err := json.Marshal(manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if includeWorkers {
+	if includeCombineWorkers && includeDecodeWorkers {
 		return data
 	}
 	var document map[string]any
 	if err := json.Unmarshal(data, &document); err != nil {
 		t.Fatal(err)
 	}
-	delete(document, "max_combine_workers")
+	if !includeCombineWorkers {
+		delete(document, "max_combine_workers")
+	}
+	if !includeDecodeWorkers {
+		delete(document, "max_decode_workers")
+	}
 	data, err = json.Marshal(document)
 	if err != nil {
 		t.Fatal(err)

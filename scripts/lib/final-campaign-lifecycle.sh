@@ -16,7 +16,8 @@ final_run_campaign_lifecycle() {
   mkdir -p "$artifact_root/generated-public" "$artifact_root/scenarios" "$artifact_root/logs"
   : >"$artifact_root/lifecycle.jsonl"
   cp "$FINAL_BUNDLE_ROOT/bundle-manifest.json" "$artifact_root/bundle-manifest.json"
-  jq '{version,source_sha,bloc_image,mempool_image,n,threshold,bmax,max_combine_workers,max_decode_workers,public_config_id,encrypted_corpus_id,file_sha256}' \
+  jq '{version,source_sha,bloc_image,mempool_image,n,threshold,bmax,max_combine_workers,public_config_id,encrypted_corpus_id,file_sha256} +
+    (if has("max_decode_workers") then {max_decode_workers} else {} end)' \
     "$FINAL_BUNDLE_ROOT/bundle-manifest.json" >"$artifact_root/frozen-inputs.json"
 
   if final_topology_prepare "$artifact_root" "$FINAL_NODE_COUNT"; then

@@ -765,6 +765,10 @@ run_case() {
     '.source_sha=$source | .bloc_image=$bloc | .mempool_image=$mempool | .n=$n | .threshold=$threshold | .bmax=$bmax | .max_combine_workers=$workers | .max_decode_workers=$decode_workers' \
     "$FINAL_BUNDLE_ROOT/bundle-manifest.json" >"$FINAL_BUNDLE_ROOT/bundle-manifest.json.tmp"
   mv "$FINAL_BUNDLE_ROOT/bundle-manifest.json.tmp" "$FINAL_BUNDLE_ROOT/bundle-manifest.json"
+  if [[ "$name" == decode-legacy-omission ]]; then
+    jq 'del(.max_decode_workers)' "$FINAL_BUNDLE_ROOT/bundle-manifest.json" >"$FINAL_BUNDLE_ROOT/bundle-manifest.json.tmp"
+    mv "$FINAL_BUNDLE_ROOT/bundle-manifest.json.tmp" "$FINAL_BUNDLE_ROOT/bundle-manifest.json"
+  fi
   status=0
   final_run_campaign_lifecycle "$root/artifacts" || status=$?
   [[ "$status" -eq "$expected" ]] || { echo "$name status=$status, want $expected" >&2; exit 1; }
@@ -831,6 +835,11 @@ if task6_selected mandatory-validation; then
   run_case decode-generated extension-pilot off decode-generated 1 '' persistent-lanes 512 4 >/dev/null
   run_case decode-default-null extension-pilot off decode-default-null 1 '' persistent-lanes 512 4 >/dev/null
   run_case decode-default-false extension-pilot off decode-default-false 1 '' persistent-lanes 512 4 >/dev/null
+  legacy_decode_root="$(run_case decode-legacy-omission extension-pilot off '' 0 '' persistent-lanes 512 4)"
+  jq -e 'has("max_decode_workers") | not' "$legacy_decode_root/artifacts/frozen-inputs.json" >/dev/null || {
+    echo "historical decode-worker omission was materialized as null" >&2
+    exit 1
+  }
   run_case extension-512-frozen-drift extension-pilot off worker-frozen 1 '' persistent-lanes 512 4 >/dev/null
   run_case extension-512-generated-drift extension-pilot off worker-generated 1 '' persistent-lanes 512 4 >/dev/null
 

@@ -1019,7 +1019,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         if value != expected_decode_workers:
             raise ValueError(f"{path}: decode worker provenance mismatch")
 
-    def csv_decode_workers(row, field, context):
+    def csv_configured_decode_workers(row, field, context):
         if field not in row:
             return 1
         value = row[field]
@@ -1028,6 +1028,17 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{context}: {field} decode worker provenance is invalid") from exc
         if value < 1 or value > 64:
+            raise ValueError(f"{context}: {field} decode worker provenance is invalid")
+        return value
+
+    def csv_effective_decode_workers(row, field, context):
+        if field not in row:
+            return 1
+        try:
+            value = int(row[field])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{context}: {field} decode worker provenance is invalid") from exc
+        if value < 0 or value > 64:
             raise ValueError(f"{context}: {field} decode worker provenance is invalid")
         return value
 
@@ -1151,9 +1162,9 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
                 raise ValueError(f"batch {batch}: successful run combine worker count mismatch")
             if effective_workers == 0 and int(row.get("combine_us", 0)) != 0:
                 raise ValueError(f"batch {batch}: zero effective combine workers after combine work")
-            if csv_decode_workers(row, "max_decode_workers", f"batch {batch}") != expected_decode_workers:
+            if csv_configured_decode_workers(row, "max_decode_workers", f"batch {batch}") != expected_decode_workers:
                 raise ValueError(f"batch {batch}: run decode worker provenance mismatch")
-            effective_decode_workers = csv_decode_workers(row, "effective_decode_workers", f"batch {batch}")
+            effective_decode_workers = csv_effective_decode_workers(row, "effective_decode_workers", f"batch {batch}")
             selected_ciphertexts = int(row.get("selected_ciphertexts", 0))
             if success and selected_ciphertexts > 0 and effective_decode_workers != min(expected_decode_workers, selected_ciphertexts, run_vcpus):
                 raise ValueError(f"batch {batch}: successful run effective decode worker count mismatch")
@@ -1174,9 +1185,9 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
             raise ValueError("successful node combine worker count mismatch")
         if effective_workers == 0 and int(row.get("combine_us", 0)) != 0:
             raise ValueError("zero effective node combine workers after combine work")
-        if csv_decode_workers(row, "max_decode_workers", "node") != expected_decode_workers:
+        if csv_configured_decode_workers(row, "max_decode_workers", "node") != expected_decode_workers:
             raise ValueError("node decode worker provenance mismatch")
-        effective_decode_workers = csv_decode_workers(row, "effective_decode_workers", "node")
+        effective_decode_workers = csv_effective_decode_workers(row, "effective_decode_workers", "node")
         if success_by_run[run_key]:
             selected_ciphertexts = int(runs_by_key[run_key].get("selected_ciphertexts", 0))
             node_id = int(row.get("node_id", -1))

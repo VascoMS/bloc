@@ -610,6 +610,56 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         artifacts.write_csv(next(root.glob("scenarios/**/run_measurements.csv")), rows)
         artifacts.assert_final_phase(root, "same-az", "readiness-pilot")
 
+    def test_final_phase_allows_zero_effective_decode_workers_for_non_successful_attempts(self):
+        for name, outcome in (("timed-out", "timed_out"), ("failed-empty", "failed")):
+            with self.subTest(name=name):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=4, batches=(512,), decode_workers=2)
+                try:
+                    run_path = next(root.glob("scenarios/**/run_measurements.csv"))
+                    runs = artifacts.read_csv(run_path)
+                    failed_run = runs[0]
+                    failed_run.update(success="false", consistent="false", outcome=outcome,
+                                      timed_out=str(outcome == "timed_out").lower(),
+                                      selected_ciphertexts="0", effective_decode_workers="0")
+                    artifacts.write_csv(run_path, runs, list(runs[0]))
+                    node_path = next(root.glob("scenarios/**/node_measurements.csv"))
+                    nodes = artifacts.read_csv(node_path)
+                    for node in nodes:
+                        if (node["measurement_block"], node["run_id"]) == (failed_run["measurement_block"], failed_run["run_id"]):
+                            node["effective_decode_workers"] = "0"
+                    artifacts.write_csv(node_path, nodes, list(nodes[0]))
+
+                    artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_final_phase_rejects_zero_effective_decode_workers_for_successful_nonempty_attempts(self):
+        root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                               warmups_override=5, stream_mode="persistent-lanes",
+                               topology="three-region", nodes=4, batches=(512,), decode_workers=2)
+        try:
+            run_path = next(root.glob("scenarios/**/run_measurements.csv"))
+            runs = artifacts.read_csv(run_path)
+            runs[0]["effective_decode_workers"] = "0"
+            artifacts.write_csv(run_path, runs, list(runs[0]))
+
+            with self.assertRaisesRegex(ValueError, "effective decode worker"):
+                artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+
+            runs[0]["effective_decode_workers"] = "2"
+            artifacts.write_csv(run_path, runs, list(runs[0]))
+            node_path = next(root.glob("scenarios/**/node_measurements.csv"))
+            nodes = artifacts.read_csv(node_path)
+            nodes[0]["effective_decode_workers"] = "0"
+            artifacts.write_csv(node_path, nodes, list(nodes[0]))
+
+            with self.assertRaisesRegex(ValueError, "effective decode worker"):
+                artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+        finally:
+            shutil.rmtree(root)
+
     def test_final_diagnostic_phase_accepts_complete_acs_trace_artifacts(self):
         root = self.make_phase()
         self.add_acs_trace_artifacts(root)

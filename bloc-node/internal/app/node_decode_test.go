@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"runtime"
 	"testing"
 
 	"bloc-node/internal/app/inclusion"
@@ -11,6 +12,9 @@ import (
 )
 
 func TestNodeRecordsDecodeWorkers(t *testing.T) {
+	previous := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+
 	t.Run("successful ciphertexts", func(t *testing.T) {
 		node, batches := decodeMetricsTestNode(t, 2)
 

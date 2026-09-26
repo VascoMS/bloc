@@ -379,6 +379,41 @@ func TestDecodeWorkersEC2ConfigDefault(t *testing.T) {
 	}
 }
 
+func TestDecodeWorkersEC2ConfigGenerationRequestedValue(t *testing.T) {
+	dir := t.TempDir()
+	options, err := parseEC2ConfigOptions([]string{
+		"--bmax", "8",
+		"--cluster-out", filepath.Join(dir, "cluster.ec2.json"),
+		"--crs-out", filepath.Join(dir, "cluster.ec2.crs"),
+		"--max-decode-workers", "2",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := options.Limits.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("parsed EC2 max decode workers = %d, want 2", got)
+	}
+	cluster, _, _, _, err := buildEC2Configs(ec2Inventory{Nodes: []ec2InventoryHost{
+		{ID: 0, PrivateIP: "10.0.1.10"},
+		{ID: 1, PrivateIP: "10.0.1.11"},
+		{ID: 2, PrivateIP: "10.0.1.12"},
+		{ID: 3, PrivateIP: "10.0.1.13"},
+	}}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cluster.Limits.MaxDecodeWorkers; got != 2 {
+		t.Fatalf("generated EC2 max decode workers = %d, want 2", got)
+	}
+}
+
+func TestDecodeWorkersEC2ConfigRejectsExplicitZero(t *testing.T) {
+	_, err := parseEC2ConfigOptions([]string{"--max-decode-workers", "0"})
+	if err == nil || !strings.Contains(err.Error(), "limits.max_decode_workers") {
+		t.Fatalf("EC2 zero max decode workers error = %v, want field-specific rejection", err)
+	}
+}
+
 func TestReadConfigRejectsLegacyCombinedSecrets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "cluster.json")
 	if err := os.WriteFile(path, []byte(`{"crs_seed_hex":"seed","shares":[]}`), 0644); err != nil {

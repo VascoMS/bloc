@@ -116,23 +116,49 @@ write_parallel_decode_smoke() {
       printf 'measured-r%03d-%s,%s,measured,%s,%s,1,%s,20260621,3,%s,%s,512,libp2p,persistent-lanes,512,2,%s,2,%s,true,true,completed,true,false,%s,%s\n' "$iteration" "$scenario" "$scenario" "$iteration" "$((order_start + iteration))" "$iteration" "$node" "$threshold" "$workers" "$workers" "$((1000 + node + iteration))" "$((100 + node + iteration))" >>"$root/run_measurements.csv"
     done
   done
+  printf '%s\n' 'node evidence' >"$root/node_measurements.csv"
+  printf '%s\n' 'cluster evidence' >"$root/cluster_measurements.csv"
+  printf '%s\n' '{"run":"evidence"}' >"$root/runs.jsonl"
+  printf '%s\n' 'scenario evidence' >"$root/scenario_summary.csv"
+  printf '%s\n' '{"scenario":"evidence"}' >"$root/scenario_summary.json"
+}
+
+write_parallel_decode_contract() {
+  local root="$1" campaign="$2"
+  python3 - "$root/campaign-contract.json" "$campaign" "$repo_root" <<'PY'
+import json, platform, subprocess, sys
+from datetime import datetime, timezone
+from pathlib import Path
+path, campaign, repo = map(Path, sys.argv[1:])
+contract = {"schema_version":1,"campaign_id":str(campaign),"created_at":datetime.now(timezone.utc).isoformat(),"source_sha":subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip(),"runner":"bloc-node/scripts/run-parallel-decode-campaign.sh","platform":{"go_version":subprocess.check_output(["go","version"],text=True).strip(),"goos":subprocess.check_output(["go","env","GOOS"],text=True).strip(),"goarch":subprocess.check_output(["go","env","GOARCH"],text=True).strip(),"os":platform.platform(),"machine":platform.machine()},"benchmark":{"name":"BenchmarkDecodeBatchBoundedB512","samples_per_leaf":30,"committees":[[4,3],[7,5],[10,7]],"workers":[1,2,4,8],"gomaxprocs":8,"go_timeout":"90m"},"smokes":{"node_counts":[4,7,10],"batch_size":512,"bmax":512,"max_combine_workers":2,"control_max_decode_workers":1,"candidate_max_decode_workers":2,"warmups":1,"repetitions":3,"repetition_blocks":1,"stream_mode":"persistent-lanes","execution_mode":"persistent","harness_timeout":"90s","deadline":"12s","seed":20260621,"gomaxprocs":2}}
+path.write_text(json.dumps(contract), encoding="utf-8")
+PY
+}
+
+write_parallel_decode_receipt() {
+  local path="$1" stage="$2"
+  printf '{"schema_version":1,"stage":"%s","started_at":"2026-09-27T00:00:00Z","ended_at":"2026-09-27T00:00:01Z","exit_code":0,"command":"fixture"}\n' "$stage" >"$path"
 }
 
 parallel_decode_id="runner-resume-contract-$$"
 parallel_decode_root="$repo_root/results/local/parallel-decode/$parallel_decode_id"
-mkdir -p "$parallel_decode_root/benchmark" "$parallel_decode_root/smoke/control" "$parallel_decode_root/smoke/candidate"
+mkdir -p "$parallel_decode_root/accepted/benchmark" "$parallel_decode_root/accepted/smoke/control" "$parallel_decode_root/accepted/smoke/candidate"
 : >"$parallel_decode_root/commands.txt"
+write_parallel_decode_contract "$parallel_decode_root" "$parallel_decode_id"
 for node_threshold in '4 3' '7 5' '10 7'; do
   set -- $node_threshold
   for workers in 1 2 4 8; do
     for iteration in $(seq 1 30); do
-      printf 'BenchmarkDecodeBatchBoundedB512/n%s-t%s/workers-%s-8\t1\t100 ns/op\t512.0 ciphertexts\t%s.000 configured_workers\t%s.000 effective_workers\t100 B/op\t100 allocs/op\n' "$1" "$2" "$workers" "$workers" "$workers" >>"$parallel_decode_root/benchmark/decode-b512.txt"
+      printf 'BenchmarkDecodeBatchBoundedB512/n%s-t%s/workers-%s-8\t1\t100 ns/op\t512.0 ciphertexts\t%s.000 configured_workers\t%s.000 effective_workers\t100 B/op\t100 allocs/op\n' "$1" "$2" "$workers" "$workers" "$workers" >>"$parallel_decode_root/accepted/benchmark/decode-b512.txt"
     done
   done
 done
-write_parallel_decode_smoke "$parallel_decode_root/smoke/candidate" 2 parallel-decode-candidate 1m30s
-printf '{"schema_version":"bloc-eval-suite/v3","status":"invalid","valid":false,"planned_runs":12,"max_decode_workers":1}\n' >"$parallel_decode_root/smoke/control/manifest.json"
-printf '%s\n' 'phase,nodes,batch_size,bmax,max_combine_workers,effective_combine_workers,max_decode_workers,effective_decode_workers,success,consistent,deadline_met,timed_out,total_slot_us,ciphertext_decode_us' >"$parallel_decode_root/smoke/control/run_measurements.csv"
+printf '%s\n' PASS >>"$parallel_decode_root/accepted/benchmark/decode-b512.txt"
+write_parallel_decode_receipt "$parallel_decode_root/accepted/benchmark/decode-b512.txt.receipt.json" benchmark
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+write_parallel_decode_receipt "$parallel_decode_root/accepted/smoke/candidate.receipt.json" candidate
+printf '{"schema_version":"bloc-eval-suite/v3","status":"invalid","valid":false,"planned_runs":12,"max_decode_workers":1}\n' >"$parallel_decode_root/accepted/smoke/control/manifest.json"
+printf '%s\n' 'phase,nodes,batch_size,bmax,max_combine_workers,effective_combine_workers,max_decode_workers,effective_decode_workers,success,consistent,deadline_met,timed_out,total_slot_us,ciphertext_decode_us' >"$parallel_decode_root/accepted/smoke/control/run_measurements.csv"
 
 parallel_decode_real_go="$(command -v go)"
 parallel_decode_control_template="$fixture/parallel-decode-control-template"
@@ -142,16 +168,94 @@ parallel_decode_fake_bin="$fixture/parallel-decode-fake-bin"
 mkdir -p "$parallel_decode_fake_bin"; : >"$parallel_decode_fake_calls"
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'if [[ "$1" != run ]]; then exec "$PARALLEL_DECODE_REAL_GO" "$@"; fi' 'printf "%s\\n" "$*" >>"$PARALLEL_DECODE_FAKE_CALLS"' 'out=""; workers=""' 'while [[ "$#" -gt 0 ]]; do case "$1" in --out-dir) out="$2"; shift 2 ;; --max-decode-workers) workers="$2"; shift 2 ;; *) shift ;; esac; done' 'mkdir -p "$out"' 'printf "{\\"schema_version\\":\\"bloc-eval-suite/v3\\",\\"stream_mode\\":\\"persistent-lanes\\",\\"experiment_id\\":\\"parallel-decode-control\\",\\"status\\":\\"complete\\",\\"valid\\":true,\\"invalid_reason\\":null,\\"seed\\":20260621,\\"warmups\\":1,\\"repetitions\\":3,\\"repetition_blocks\\":1,\\"planned_runs\\":12,\\"planned_scenario_runs\\":{\\"n4-b512-libp2p\\":3,\\"n7-b512-libp2p\\":3,\\"n10-b512-libp2p\\":3},\\"bmax\\":512,\\"max_combine_workers\\":2,\\"max_decode_workers\\":%s,\\"timeout\\":\\"90s\\",\\"deadline\\":\\"12s\\",\\"execution_mode\\":\\"persistent\\",\\"scenarios\\":[{\\"id\\":\\"n4-b512-libp2p\\",\\"nodes\\":4,\\"threshold\\":3,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n7-b512-libp2p\\",\\"nodes\\":7,\\"threshold\\":5,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n10-b512-libp2p\\",\\"nodes\\":10,\\"threshold\\":7,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"}]}\\n" "$workers" >"$out/manifest.json"' 'printf "%s\\n" "phase,nodes,batch_size,bmax,max_combine_workers,effective_combine_workers,max_decode_workers,effective_decode_workers,success,consistent,deadline_met,timed_out,total_slot_us,ciphertext_decode_us" >"$out/run_measurements.csv"' 'for node in 4 7 10; do for iteration in 1 2 3; do printf "measured,%s,512,512,2,2,%s,%s,true,true,true,false,%s,%s\\n" "$node" "$workers" "$workers" "$((1000 + node + iteration))" "$((100 + node + iteration))" >>"$out/run_measurements.csv"; done; done' >"$parallel_decode_fake_bin/go"
 chmod +x "$parallel_decode_fake_bin/go"
-printf '%s\n' 'cp "$PARALLEL_DECODE_CONTROL_TEMPLATE/manifest.json" "$out/manifest.json"' 'cp "$PARALLEL_DECODE_CONTROL_TEMPLATE/run_measurements.csv" "$out/run_measurements.csv"' >>"$parallel_decode_fake_bin/go"
+printf '%s\n' 'for evidence in manifest.json run_measurements.csv node_measurements.csv cluster_measurements.csv runs.jsonl scenario_summary.csv scenario_summary.json; do cp "$PARALLEL_DECODE_CONTROL_TEMPLATE/$evidence" "$out/$evidence"; done' >>"$parallel_decode_fake_bin/go"
 set +e
-PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume >/dev/null 2>&1
+PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" BLOC_CAMPAIGN_TEST_ALLOW_DIRTY=1 bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume
 status=$?
 set -e
 [[ "$status" -eq 0 ]] || { echo "parallel decode resume did not recover a header-only invalid control smoke" >&2; exit 1; }
 [[ "$(wc -l <"$parallel_decode_fake_calls" | tr -d ' ')" -eq 1 ]] || { echo "parallel decode resume did not rerun exactly the invalid control smoke" >&2; exit 1; }
-find "$parallel_decode_root/smoke/diagnostic-attempts" -name manifest.json -type f | grep -q . || { echo "parallel decode resume did not preserve the invalid control diagnostic" >&2; exit 1; }
-grep -Fq '"status":"complete"' "$parallel_decode_root/smoke/control/manifest.json" || { echo "parallel decode control was not replaced with a complete artifact" >&2; exit 1; }
+find "$parallel_decode_root/diagnostic-attempts" -name manifest.json -type f | grep -q . || { echo "parallel decode resume did not preserve the invalid control diagnostic" >&2; exit 1; }
+find "$parallel_decode_root/attempts/control" -name receipt.json -type f | grep -q . || { echo "parallel decode retry did not retain its attempt receipt" >&2; exit 1; }
+grep -Fq '"status":"complete"' "$parallel_decode_root/accepted/smoke/control/manifest.json" || { echo "parallel decode control was not replaced with a complete artifact" >&2; exit 1; }
 [[ -f "$parallel_decode_root/decision.json" ]] || { echo "parallel decode resume did not write a decision" >&2; exit 1; }
 python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$parallel_decode_root/decision.json" || { echo "parallel decode decision is not valid JSON" >&2; exit 1; }
 [[ -f "$parallel_decode_root/checksums.sha256" ]] || { echo "parallel decode resume did not write checksums" >&2; exit 1; }
+assert_parallel_decode_report_rejected() {
+  local label="$1"
+  set +e
+  BLOC_CAMPAIGN_TEST_ALLOW_DIRTY=1 bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume --report-only >/dev/null 2>&1
+  status=$?
+  set -e
+  [[ "$status" -ne 0 ]] || { echo "parallel decode report-only accepted $label" >&2; exit 1; }
+}
+
+refresh_parallel_decode_hashes() {
+  local refresh_inputs="$1"
+  python3 - "$parallel_decode_root" "$refresh_inputs" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root, refresh_inputs = Path(sys.argv[1]), sys.argv[2] == "yes"
+if refresh_inputs:
+    files = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((root / "accepted").rglob("*")) if p.is_file()}
+    (root / "accepted-inputs.json").write_text(json.dumps({"schema_version":1,"files":files}), encoding="utf-8")
+entries = []
+for p in sorted(root.rglob("*")):
+    if p.is_file() and p.name != "checksums.sha256": entries.append(f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.relative_to(root)}")
+(root / "checksums.sha256").write_text("\n".join(entries) + "\n", encoding="utf-8")
+PY
+}
+
+# Resume/report-only must reject a retained result whose immutable source and
+# each fixed execution setting do not match the checkout contract.
+for contract_mutation in source_sha seed deadline stream_mode execution_mode; do
+  write_parallel_decode_contract "$parallel_decode_root" "$parallel_decode_id"
+  python3 - "$parallel_decode_root/campaign-contract.json" "$contract_mutation" <<'PY'
+import json, sys
+p, key = sys.argv[1:]; x=json.load(open(p))
+if key == "source_sha": x[key] = "changed-source"
+else: x["smokes"][key] = {"seed":7,"deadline":"13s","stream_mode":"other","execution_mode":"other"}[key]
+open(p,"w").write(json.dumps(x))
+PY
+  assert_parallel_decode_report_rejected "a changed contract $contract_mutation"
+done
+
+# Even if an attacker recomputes the retained raw and final hashes, the strict
+# smoke provenance/schema checks reject changed configured/effective workers.
+write_parallel_decode_contract "$parallel_decode_root" "$parallel_decode_id"
+python3 - "$parallel_decode_root/accepted/smoke/candidate/manifest.json" <<'PY'
+import json, sys
+p=sys.argv[1]; x=json.load(open(p)); x["max_decode_workers"]=1; open(p,"w").write(json.dumps(x))
+PY
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "changed smoke manifest provenance"
+
+# Raw input drift is rejected independently of final checksum drift.
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+refresh_parallel_decode_hashes yes
+printf '%s\n' raw-drift >>"$parallel_decode_root/accepted/smoke/candidate/runs.jsonl"
+refresh_parallel_decode_hashes no
+assert_parallel_decode_report_rejected "raw input hash drift"
+
+# A stale final checksum manifest is rejected before report regeneration.
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+refresh_parallel_decode_hashes yes
+printf '%s\n' checksum-drift >>"$parallel_decode_root/decision.json"
+assert_parallel_decode_report_rejected "final checksum drift"
+
+# Exit receipts and complete evaluator evidence are required even when hashes
+# have been recomputed around the damaged retained inputs.
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+write_parallel_decode_receipt "$parallel_decode_root/accepted/smoke/candidate.receipt.json" candidate
+python3 - "$parallel_decode_root/accepted/benchmark/decode-b512.txt.receipt.json" <<'PY'
+import json, sys
+p=sys.argv[1]; x=json.load(open(p)); x["exit_code"]=143; open(p,"w").write(json.dumps(x))
+PY
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "a terminated benchmark receipt"
+
+write_parallel_decode_receipt "$parallel_decode_root/accepted/benchmark/decode-b512.txt.receipt.json" benchmark
+rm "$parallel_decode_root/accepted/smoke/candidate/node_measurements.csv"
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "missing smoke node evidence"
 printf 'campaign runner portability checks passed\n'

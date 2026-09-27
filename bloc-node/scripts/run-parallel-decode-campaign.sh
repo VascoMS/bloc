@@ -50,9 +50,11 @@ fi
 campaign_root="$repo_root/results/local/parallel-decode/$campaign_id"
 bte_root="$repo_root/bte/btd-impl-main"
 node_root="$repo_root/bloc-node"
-benchmark_log="$campaign_root/benchmark/decode-b512.txt"
-control_root="$campaign_root/smoke/control"
-candidate_root="$campaign_root/smoke/candidate"
+contract_file="$campaign_root/campaign-contract.json"
+accepted_inputs_file="$campaign_root/accepted-inputs.json"
+benchmark_log="$campaign_root/accepted/benchmark/decode-b512.txt"
+control_root="$campaign_root/accepted/smoke/control"
+candidate_root="$campaign_root/accepted/smoke/candidate"
 commands_file="$campaign_root/commands.txt"
 
 if [[ -e "$campaign_root" && "$resume" -ne 1 ]]; then
@@ -61,23 +63,102 @@ fi
 if [[ ! -d "$campaign_root" && "$resume" -eq 1 ]]; then
   bloc_die "cannot resume missing campaign: $campaign_root"
 fi
-mkdir -p "$campaign_root/benchmark" "$campaign_root/smoke"
+mkdir -p "$campaign_root/attempts/benchmark" "$campaign_root/attempts/control" "$campaign_root/attempts/candidate" "$campaign_root/accepted/smoke" "$campaign_root/diagnostic-attempts"
 [[ "$resume" -eq 1 && -f "$commands_file" ]] || : >"$commands_file"
 
-run_logged() {
-  local working_dir="$1" log_file="$2"; shift 2
-  bloc_run_logged "$commands_file" "$log_file" "$working_dir" "$@"
+create_contract() {
+  [[ -z "$(git -C "$repo_root" status --porcelain)" ]] || bloc_die "campaign source must be clean before creating its contract"
+  python3 - "$contract_file" "$campaign_id" "$repo_root" <<'PY'
+import json, platform, subprocess, sys
+from datetime import datetime, timezone
+from pathlib import Path
+path, campaign_id, repo = map(Path, sys.argv[1:])
+contract = {
+  "schema_version": 1, "campaign_id": str(campaign_id),
+  "created_at": datetime.now(timezone.utc).isoformat(),
+  "source_sha": subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip(),
+  "runner": "bloc-node/scripts/run-parallel-decode-campaign.sh",
+  "platform": {"go_version": subprocess.check_output(["go", "version"], text=True).strip(), "goos": subprocess.check_output(["go", "env", "GOOS"], text=True).strip(), "goarch": subprocess.check_output(["go", "env", "GOARCH"], text=True).strip(), "os": platform.platform(), "machine": platform.machine()},
+  "benchmark": {"name": "BenchmarkDecodeBatchBoundedB512", "samples_per_leaf": 30, "committees": [[4,3],[7,5],[10,7]], "workers": [1,2,4,8], "gomaxprocs": 8, "go_timeout": "90m"},
+  "smokes": {"node_counts": [4,7,10], "batch_size": 512, "bmax": 512, "max_combine_workers": 2, "control_max_decode_workers": 1, "candidate_max_decode_workers": 2, "warmups": 1, "repetitions": 3, "repetition_blocks": 1, "stream_mode": "persistent-lanes", "execution_mode": "persistent", "harness_timeout": "90s", "deadline": "12s", "seed": 20260621, "gomaxprocs": 2},
+}
+path.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
+PY
+}
+
+validate_contract() {
+  [[ -f "$contract_file" ]] || bloc_die "campaign has no immutable contract and cannot be resumed or re-attested"
+  if [[ -n "$(git -C "$repo_root" status --porcelain)" && "${BLOC_CAMPAIGN_TEST_ALLOW_DIRTY:-}" != "1" ]]; then
+    bloc_die "campaign checkout is dirty; contract validation requires the original clean source"
+  fi
+  python3 - "$contract_file" "$campaign_id" "$repo_root" <<'PY'
+import json, platform, subprocess, sys
+from pathlib import Path
+path, campaign_id, repo = map(Path, sys.argv[1:])
+try: contract = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, ValueError): raise SystemExit("invalid campaign contract")
+source_sha = subprocess.check_output(["git", "-C", str(repo), "rev-parse", "HEAD"], text=True).strip()
+current = {"go_version": subprocess.check_output(["go", "version"], text=True).strip(), "goos": subprocess.check_output(["go", "env", "GOOS"], text=True).strip(), "goarch": subprocess.check_output(["go", "env", "GOARCH"], text=True).strip(), "os": platform.platform(), "machine": platform.machine()}
+want_smokes = {"node_counts":[4,7,10],"batch_size":512,"bmax":512,"max_combine_workers":2,"control_max_decode_workers":1,"candidate_max_decode_workers":2,"warmups":1,"repetitions":3,"repetition_blocks":1,"stream_mode":"persistent-lanes","execution_mode":"persistent","harness_timeout":"90s","deadline":"12s","seed":20260621,"gomaxprocs":2}
+want_benchmark = {"name":"BenchmarkDecodeBatchBoundedB512","samples_per_leaf":30,"committees":[[4,3],[7,5],[10,7]],"workers":[1,2,4,8],"gomaxprocs":8,"go_timeout":"90m"}
+if contract.get("schema_version") != 1 or contract.get("campaign_id") != str(campaign_id) or not contract.get("created_at") or contract.get("source_sha") != source_sha or contract.get("runner") != "bloc-node/scripts/run-parallel-decode-campaign.sh" or contract.get("platform") != current or contract.get("benchmark") != want_benchmark or contract.get("smokes") != want_smokes:
+    raise SystemExit("campaign contract does not match this checkout and exact campaign settings")
+PY
+}
+
+if [[ "$resume" -eq 1 ]]; then validate_contract; else create_contract; fi
+
+write_receipt() {
+  local attempt="$1" stage="$2" started="$3" ended="$4" exit_code="$5" command_file="$6"
+  python3 - "$attempt/receipt.json" "$stage" "$started" "$ended" "$exit_code" "$command_file" <<'PY'
+import json, sys
+from pathlib import Path
+path, stage, started, ended, code, command = sys.argv[1:]
+Path(path).write_text(json.dumps({"schema_version":1,"stage":stage,"started_at":started,"ended_at":ended,"exit_code":int(code),"command":Path(command).read_text(encoding="utf-8").rstrip("\n")}, indent=2) + "\n", encoding="utf-8")
+PY
+}
+
+run_attempt() {
+  local stage="$1" working_dir="$2"; shift 2
+  local attempt command_file started ended status arg
+  local -a command_args
+  attempt="$campaign_root/attempts/$stage/$(bloc_utc_stamp)"
+  mkdir -p "$attempt/output"
+  command_args=()
+  for arg in "$@"; do
+    if [[ "$arg" == "__ATTEMPT_OUTPUT__" ]]; then command_args+=("$attempt/output"); else command_args+=("$arg"); fi
+  done
+  command_file="$attempt/command.txt"
+  printf '%q ' "${command_args[@]}" >"$command_file"; printf '\n' >>"$command_file"
+  printf '%s\n' "$(cat "$command_file")" >>"$commands_file"
+  started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  set +e
+  (cd "$working_dir" && "${command_args[@]}") >"$attempt/log.txt" 2>&1
+  status=$?
+  set -e
+  ended="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  write_receipt "$attempt" "$stage" "$started" "$ended" "$status" "$command_file"
+  printf '%s\n' "$attempt"
+  return "$status"
 }
 
 benchmark_complete() {
-  python3 - "$benchmark_log" <<'PY'
+  local path="$1" receipt="$2"
+  python3 - "$path" "$receipt" <<'PY'
 import re
 import sys
 from collections import Counter
 from pathlib import Path
 
 path = Path(sys.argv[1])
-if not path.is_file():
+receipt = Path(sys.argv[2])
+if not path.is_file() or not receipt.is_file():
+    raise SystemExit(1)
+try:
+    import json
+    if json.loads(receipt.read_text(encoding="utf-8")).get("exit_code") != 0:
+        raise SystemExit(1)
+except (OSError, ValueError):
     raise SystemExit(1)
 pattern = re.compile(r"^BenchmarkDecodeBatchBoundedB512/n(?P<n>4|7|10)-t(?P<t>3|5|7)/workers-(?P<w>1|2|4|8)(?:-\d+)?\s+\d+\s+[0-9.]+\s+ns/op(?:\s+[0-9.]+\s+ciphertexts)?(?P<metrics>.*?)\s+\d+\s+B/op\s+\d+\s+allocs/op$")
 samples = Counter()
@@ -93,27 +174,28 @@ for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         raise SystemExit(1)
     samples[(int(match.group("n")), int(match.group("t")), workers)] += 1
 expected = {(n, t, workers) for n, t in ((4, 3), (7, 5), (10, 7)) for workers in (1, 2, 4, 8)}
-raise SystemExit(0 if set(samples) == expected and all(samples[key] == 30 for key in expected) else 1)
+lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+raise SystemExit(0 if any(line.strip() == "PASS" for line in lines) and set(samples) == expected and all(samples[key] == 30 for key in expected) else 1)
 PY
 }
 
 smoke_complete() {
-  local root="$1" workers="$2" experiment="$3"
-  python3 - "$root" "$workers" "$experiment" <<'PY'
+  local root="$1" workers="$2" experiment="$3" receipt="$4"
+  python3 - "$root" "$workers" "$experiment" "$receipt" <<'PY'
 import csv
 import json
 import sys
 from collections import defaultdict
 from pathlib import Path
 
-root = Path(sys.argv[1])
-workers = int(sys.argv[2])
-experiment = sys.argv[3]
+root = Path(sys.argv[1]); workers = int(sys.argv[2]); experiment = sys.argv[3]; receipt_path = Path(sys.argv[4])
 manifest_path = root / "manifest.json"
 rows_path = root / "run_measurements.csv"
-if not manifest_path.is_file() or not rows_path.is_file():
+required_files = ("manifest.json", "run_measurements.csv", "node_measurements.csv", "cluster_measurements.csv", "runs.jsonl", "scenario_summary.csv", "scenario_summary.json")
+if not receipt_path.is_file() or any(not (root / item).is_file() or not (root / item).stat().st_size for item in required_files):
     raise SystemExit(1)
 try:
+    if json.loads(receipt_path.read_text(encoding="utf-8")).get("exit_code") != 0: raise SystemExit(1)
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
 except (OSError, ValueError):
     raise SystemExit(1)
@@ -170,12 +252,58 @@ for nodes, group in measured_groups.items():
 PY
 }
 
-preserve_incomplete_smoke() {
-  local root="$1" label="$2" diagnostic_root
-  [[ -e "$root" ]] || return 0
-  diagnostic_root="$campaign_root/smoke/diagnostic-attempts/${label}-$(bloc_utc_stamp)"
-  mkdir -p "$(dirname "$diagnostic_root")"
-  mv "$root" "$diagnostic_root"
+promote_attempt() {
+  local stage="$1" attempt="$2" destination="$3" source="$4" temporary
+  temporary="${destination}.promoting-$(bloc_utc_stamp)"
+  mkdir -p "$(dirname "$destination")"
+  if [[ -e "$destination" ]]; then mv "$destination" "$campaign_root/diagnostic-attempts/${stage}-accepted-$(bloc_utc_stamp)"; fi
+  if [[ -d "$source" ]]; then cp -R "$source" "$temporary"; else cp "$source" "$temporary"; fi
+  mv "$temporary" "$destination"
+  cp "$attempt/receipt.json" "${destination}.receipt.json"
+}
+
+accepted_complete() {
+  benchmark_complete "$benchmark_log" "${benchmark_log}.receipt.json" && \
+    smoke_complete "$control_root" 1 parallel-decode-control "${control_root}.receipt.json" && \
+    smoke_complete "$candidate_root" 2 parallel-decode-candidate "${candidate_root}.receipt.json"
+}
+
+write_accepted_inputs() {
+  [[ -f "$accepted_inputs_file" ]] && return 0
+  python3 - "$campaign_root" "$accepted_inputs_file" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root, output = map(Path, sys.argv[1:])
+paths = [p for p in sorted((root / "accepted").rglob("*")) if p.is_file()]
+payload = {"schema_version": 1, "files": {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
+output.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+PY
+}
+
+validate_accepted_inputs() {
+  accepted_complete || bloc_die "accepted raw campaign inputs are incomplete"
+  [[ -f "$accepted_inputs_file" ]] || bloc_die "accepted raw input hash manifest is missing"
+  python3 - "$campaign_root" "$accepted_inputs_file" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root, path = map(Path, sys.argv[1:])
+try: recorded = json.loads(path.read_text(encoding="utf-8"))
+except (OSError, ValueError): raise SystemExit("invalid accepted raw input hash manifest")
+actual = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted((root / "accepted").rglob("*")) if p.is_file()}
+if recorded.get("schema_version") != 1 or recorded.get("files") != actual: raise SystemExit("accepted raw input hashes changed")
+PY
+}
+
+verify_final_checksums() {
+  [[ -f "$campaign_root/checksums.sha256" ]] || bloc_die "report-only requires existing final checksums"
+  python3 - "$campaign_root" <<'PY'
+import hashlib, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+for line in (root / "checksums.sha256").read_text(encoding="utf-8").splitlines():
+    digest, relative = line.split("  ", 1); path = root / relative
+    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest: raise SystemExit("final checksum drift: " + relative)
+PY
 }
 
 report_campaign() {
@@ -333,33 +461,20 @@ PY
 }
 
 write_manifest_and_checksums() {
-  python3 - "$campaign_root" "$campaign_id" "$repo_root" "$commands_file" <<'PY'
+  python3 - "$campaign_root" "$contract_file" "$commands_file" <<'PY'
 import hashlib
 import json
-import platform
-import subprocess
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 
-root, campaign_id, repo, commands = map(Path, sys.argv[1:])
-campaign_id = str(campaign_id)
-repo = str(repo)
+root, contract_path, commands = map(Path, sys.argv[1:])
+contract = json.loads(contract_path.read_text(encoding="utf-8"))
 manifest = {
     "schema_version": 1,
-    "campaign_id": campaign_id,
+    "campaign_id": contract["campaign_id"],
     "scope": "local-only B=512 bounded ciphertext-decode implementation comparison",
     "aws_allocated": False,
-    "source_sha": subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip(),
-    "git_status": [line for line in subprocess.check_output(["git", "-C", repo, "status", "--short"], text=True).splitlines() if line],
-    "go_version": subprocess.check_output(["go", "version"], text=True).strip(),
-    "go_env": {"goos": subprocess.check_output(["go", "env", "GOOS"], text=True).strip(), "goarch": subprocess.check_output(["go", "env", "GOARCH"], text=True).strip()},
-    "os": platform.platform(),
-    "processor": platform.machine(),
-    "gomaxprocs": {"benchmark": 8, "smokes": 2},
-    "benchmark": {"name": "BenchmarkDecodeBatchBoundedB512", "samples_per_leaf": 30, "committees": [[4, 3], [7, 5], [10, 7]], "workers": [1, 2, 4, 8]},
-    "smokes": {"node_counts": [4, 7, 10], "batch_size": 512, "bmax": 512, "max_combine_workers": 2, "control_max_decode_workers": 1, "candidate_max_decode_workers": 2, "warmups": 1, "repetitions": 3, "repetition_blocks": 1, "stream_mode": "persistent-lanes", "timeout": "90s", "deadline": "12s", "seed": 20260621},
-    "created_at": datetime.now(timezone.utc).isoformat(),
+    "contract": {key: contract[key] for key in ("created_at", "source_sha", "runner", "platform", "benchmark", "smokes")},
     "commands": commands.read_text(encoding="utf-8").splitlines(),
 }
 (root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -371,22 +486,29 @@ for path in sorted(item for item in root.rglob("*") if item.is_file() and item.n
 PY
 }
 
-if [[ "$report_only" -eq 0 ]]; then
-  if [[ "$resume" -ne 1 ]] || ! benchmark_complete; then
-    run_logged "$bte_root" "$benchmark_log" env GOMAXPROCS=8 go test ./be -run '^$' -bench '^BenchmarkDecodeBatchBoundedB512$' -benchtime=1x -count=30 -benchmem -timeout=90m || bloc_die "decode benchmark failed"
+if [[ "$report_only" -eq 1 ]]; then
+  verify_final_checksums
+  validate_accepted_inputs
+else
+  if ! benchmark_complete "$benchmark_log" "${benchmark_log}.receipt.json"; then
+    attempt="$(run_attempt benchmark "$bte_root" env GOMAXPROCS=8 go test ./be -run '^$' -bench '^BenchmarkDecodeBatchBoundedB512$' -benchtime=1x -count=30 -benchmem -timeout=90m)" || bloc_die "decode benchmark failed; attempt retained"
+    benchmark_complete "$attempt/log.txt" "$attempt/receipt.json" || bloc_die "decode benchmark did not produce a complete PASS artifact; attempt retained"
+    promote_attempt benchmark "$attempt" "$benchmark_log" "$attempt/log.txt"
   fi
-  if [[ "$resume" -ne 1 ]] || ! smoke_complete "$control_root" 1 parallel-decode-control; then
-    [[ "$resume" -eq 1 ]] && preserve_incomplete_smoke "$control_root" control
-    run_logged "$node_root" "$campaign_root/smoke/control.log" env GOMAXPROCS=2 go run ./cmd/bloc-node eval-suite --execution-mode persistent --node-counts 4,7,10 --batch-sizes 512 --bmax 512 --max-combine-workers 2 --max-decode-workers 1 --warmups 1 --repetitions 3 --repetition-blocks 1 --stream-mode persistent-lanes --timeout 90s --deadline 12s --seed 20260621 --experiment-id parallel-decode-control --out-dir "$control_root" || bloc_die "control smoke failed"
-    smoke_complete "$control_root" 1 parallel-decode-control || bloc_die "control smoke did not produce a complete artifact"
+  if ! smoke_complete "$control_root" 1 parallel-decode-control "${control_root}.receipt.json"; then
+    attempt="$(run_attempt control "$node_root" env GOMAXPROCS=2 go run ./cmd/bloc-node eval-suite --execution-mode persistent --node-counts 4,7,10 --batch-sizes 512 --bmax 512 --max-combine-workers 2 --max-decode-workers 1 --warmups 1 --repetitions 3 --repetition-blocks 1 --stream-mode persistent-lanes --timeout 90s --deadline 12s --seed 20260621 --experiment-id parallel-decode-control --out-dir __ATTEMPT_OUTPUT__)" || bloc_die "control smoke failed; attempt retained"
+    smoke_complete "$attempt/output" 1 parallel-decode-control "$attempt/receipt.json" || bloc_die "control smoke did not produce a complete artifact; attempt retained"
+    promote_attempt control "$attempt" "$control_root" "$attempt/output"
   fi
-  if [[ "$resume" -ne 1 ]] || ! smoke_complete "$candidate_root" 2 parallel-decode-candidate; then
-    [[ "$resume" -eq 1 ]] && preserve_incomplete_smoke "$candidate_root" candidate
-    run_logged "$node_root" "$campaign_root/smoke/candidate.log" env GOMAXPROCS=2 go run ./cmd/bloc-node eval-suite --execution-mode persistent --node-counts 4,7,10 --batch-sizes 512 --bmax 512 --max-combine-workers 2 --max-decode-workers 2 --warmups 1 --repetitions 3 --repetition-blocks 1 --stream-mode persistent-lanes --timeout 90s --deadline 12s --seed 20260621 --experiment-id parallel-decode-candidate --out-dir "$candidate_root" || bloc_die "candidate smoke failed"
-    smoke_complete "$candidate_root" 2 parallel-decode-candidate || bloc_die "candidate smoke did not produce a complete artifact"
+  if ! smoke_complete "$candidate_root" 2 parallel-decode-candidate "${candidate_root}.receipt.json"; then
+    attempt="$(run_attempt candidate "$node_root" env GOMAXPROCS=2 go run ./cmd/bloc-node eval-suite --execution-mode persistent --node-counts 4,7,10 --batch-sizes 512 --bmax 512 --max-combine-workers 2 --max-decode-workers 2 --warmups 1 --repetitions 3 --repetition-blocks 1 --stream-mode persistent-lanes --timeout 90s --deadline 12s --seed 20260621 --experiment-id parallel-decode-candidate --out-dir __ATTEMPT_OUTPUT__)" || bloc_die "candidate smoke failed; attempt retained"
+    smoke_complete "$attempt/output" 2 parallel-decode-candidate "$attempt/receipt.json" || bloc_die "candidate smoke did not produce a complete artifact; attempt retained"
+    promote_attempt candidate "$attempt" "$candidate_root" "$attempt/output"
   fi
 fi
 
+write_accepted_inputs
+validate_accepted_inputs
 report_campaign
 write_manifest_and_checksums
 printf 'parallel decode campaign retained: %s\n' "$campaign_root"

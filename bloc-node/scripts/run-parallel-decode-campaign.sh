@@ -258,8 +258,9 @@ try:
 except (OSError, ValueError):
     raise SystemExit(1)
 run_ids = {row.get("run_id") for row in rows}
-if len(node_rows) != 84 or len(json_runs) != 12 or {row.get("run_id") for row in node_rows} != run_ids or {row.get("run_id") for row in json_runs} != run_ids:
+if len(run_ids) != 12 or len(node_rows) != 84 or len(json_runs) != 12 or {row.get("run_id") for row in node_rows} != run_ids or {row.get("run_id") for row in json_runs} != run_ids:
     raise SystemExit(1)
+json_by_id = {item["run_id"]: item for item in json_runs}
 for row in rows:
     run_id, nodes = row.get("run_id"), int(row["nodes"])
     matching = [item for item in node_rows if item.get("run_id") == run_id]
@@ -268,6 +269,17 @@ for row in rows:
     run_dir = root / "runs" / run_id
     if not run_dir.is_dir() or {p.name for p in run_dir.glob("node-*-result.json")} != {"node-%d-result.json" % i for i in range(nodes)}:
         raise SystemExit(1)
+    record = json_by_id[run_id]
+    results = record.get("results")
+    if record.get("nodes") != nodes or not isinstance(results, list) or len(results) != nodes or {item.get("node_id") for item in results if isinstance(item, dict)} != set(range(nodes)):
+        raise SystemExit(1)
+    for result in results:
+        try:
+            retained = json.loads((run_dir / ("node-%d-result.json" % result["node_id"])).read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError):
+            raise SystemExit(1)
+        if retained != result or result.get("ciphertexts") != 512 or not isinstance(result.get("plaintexts_hex"), list) or len(result["plaintexts_hex"]) != 512:
+            raise SystemExit(1)
 if len(cluster_rows) != 3 or {(row.get("nodes"), row.get("threshold"), row.get("success")) for row in cluster_rows} != {("4", "3", "true"), ("7", "5", "true"), ("10", "7", "true")}:
     raise SystemExit(1)
 PY

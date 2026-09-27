@@ -13,6 +13,16 @@ Use [STATUS.md](STATUS.md) for current blockers, evidence, and next actions.
 
 ## Entries
 
+- 2026-09-27 | `M5` | issue #35 final retained-evidence review | validated
+  each smoke's nested node result against its JSONL run and B=512 shape;
+  exercised source attestation, same-second attempt retention, checksum
+  inventory, and nested corruption from a clean temporary Git fixture |
+  close the final review's artifact-validation gap without rerunning the local
+  benchmark matrix | decode campaign runner and runner contract tests |
+  focused runner suite and retained control/candidate nested checks passed;
+  retained accepted-input hashes and all 489 final checksums matched | seek
+  final branch review; local-only evidence and separate AWS authorization remain |
+
 - 2026-09-27 | `M5` | issue #35 decode evidence hardening | bound retained
   local decode evidence to an immutable campaign contract, exit receipts, full
   evaluator artifacts, accepted-input hashes, and report-only checksum checks |

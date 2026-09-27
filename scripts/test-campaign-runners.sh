@@ -126,7 +126,14 @@ with (root/"node_measurements.csv").open("w",newline="") as f:
   d=root/"runs"/r["run_id"]; d.mkdir(parents=True,exist_ok=True)
   for i in range(int(r["nodes"])): w.writerow({"run_id":r["run_id"],"node_id":i}); (d/("node-%d-result.json"%i)).write_text("{}")
 (root/"cluster_measurements.csv").write_text("nodes,threshold,success\n4,3,true\n7,5,true\n10,7,true\n")
-(root/"runs.jsonl").write_text("".join(json.dumps({"run_id":r["run_id"]})+"\n" for r in rows))
+with (root/"runs.jsonl").open("w") as f:
+ for r in rows:
+  results=[]
+  for i in range(int(r["nodes"])):
+   result={"node_id":i,"ciphertexts":512,"plaintexts_hex":["00"]*512}
+   (root/"runs"/r["run_id"]/("node-%d-result.json"%i)).write_text(json.dumps(result))
+   results.append(result)
+  f.write(json.dumps({"run_id":r["run_id"],"nodes":int(r["nodes"]),"results":results})+"\n")
 PY
   printf '%s\n' 'scenario evidence' >"$root/scenario_summary.csv"
   printf '%s\n' '{"scenario":"evidence"}' >"$root/scenario_summary.json"
@@ -134,7 +141,7 @@ PY
 
 write_parallel_decode_contract() {
   local root="$1" campaign="$2"
-  python3 - "$root/campaign-contract.json" "$campaign" "$repo_root" <<'PY'
+  python3 - "$root/campaign-contract.json" "$campaign" "$parallel_decode_repo" <<'PY'
 import json, platform, subprocess, sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -149,8 +156,17 @@ write_parallel_decode_receipt() {
   printf '{"schema_version":1,"stage":"%s","started_at":"2026-09-27T00:00:00Z","ended_at":"2026-09-27T00:00:01Z","exit_code":0,"command":"fixture"}\n' "$stage" >"$path"
 }
 
+parallel_decode_repo="$fixture/parallel-decode-repo"
+mkdir -p "$parallel_decode_repo/bloc-node/scripts" "$parallel_decode_repo/scripts/lib" "$parallel_decode_repo/bte/btd-impl-main"
+cp bloc-node/scripts/run-parallel-decode-campaign.sh "$parallel_decode_repo/bloc-node/scripts/"
+cp scripts/lib/campaign-common.sh "$parallel_decode_repo/scripts/lib/"
+printf 'results/\n' >"$parallel_decode_repo/.gitignore"
+git -C "$parallel_decode_repo" init -q
+git -C "$parallel_decode_repo" add .
+git -C "$parallel_decode_repo" -c user.name=CampaignFixture -c user.email=fixture@example.invalid commit -qm 'fixture: campaign runner'
+parallel_decode_runner="$parallel_decode_repo/bloc-node/scripts/run-parallel-decode-campaign.sh"
 parallel_decode_id="runner-resume-contract-$$"
-parallel_decode_root="$repo_root/results/local/parallel-decode/$parallel_decode_id"
+parallel_decode_root="$parallel_decode_repo/results/local/parallel-decode/$parallel_decode_id"
 mkdir -p "$parallel_decode_root/accepted/benchmark" "$parallel_decode_root/accepted/smoke/control" "$parallel_decode_root/accepted/smoke/candidate"
 : >"$parallel_decode_root/commands.txt"
 write_parallel_decode_contract "$parallel_decode_root" "$parallel_decode_id"
@@ -175,15 +191,28 @@ write_parallel_decode_smoke "$parallel_decode_control_template" 1 parallel-decod
 parallel_decode_fake_calls="$fixture/parallel-decode-fake-go-calls.txt"
 parallel_decode_fake_bin="$fixture/parallel-decode-fake-bin"
 mkdir -p "$parallel_decode_fake_bin"; : >"$parallel_decode_fake_calls"
-printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'if [[ "$1" != run ]]; then exec "$PARALLEL_DECODE_REAL_GO" "$@"; fi' 'printf "%s\\n" "$*" >>"$PARALLEL_DECODE_FAKE_CALLS"' 'out=""; workers=""' 'while [[ "$#" -gt 0 ]]; do case "$1" in --out-dir) out="$2"; shift 2 ;; --max-decode-workers) workers="$2"; shift 2 ;; *) shift ;; esac; done' 'mkdir -p "$out"' 'printf "{\\"schema_version\\":\\"bloc-eval-suite/v3\\",\\"stream_mode\\":\\"persistent-lanes\\",\\"experiment_id\\":\\"parallel-decode-control\\",\\"status\\":\\"complete\\",\\"valid\\":true,\\"invalid_reason\\":null,\\"seed\\":20260621,\\"warmups\\":1,\\"repetitions\\":3,\\"repetition_blocks\\":1,\\"planned_runs\\":12,\\"planned_scenario_runs\\":{\\"n4-b512-libp2p\\":3,\\"n7-b512-libp2p\\":3,\\"n10-b512-libp2p\\":3},\\"bmax\\":512,\\"max_combine_workers\\":2,\\"max_decode_workers\\":%s,\\"timeout\\":\\"90s\\",\\"deadline\\":\\"12s\\",\\"execution_mode\\":\\"persistent\\",\\"scenarios\\":[{\\"id\\":\\"n4-b512-libp2p\\",\\"nodes\\":4,\\"threshold\\":3,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n7-b512-libp2p\\",\\"nodes\\":7,\\"threshold\\":5,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n10-b512-libp2p\\",\\"nodes\\":10,\\"threshold\\":7,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"}]}\\n" "$workers" >"$out/manifest.json"' 'printf "%s\\n" "phase,nodes,batch_size,bmax,max_combine_workers,effective_combine_workers,max_decode_workers,effective_decode_workers,success,consistent,deadline_met,timed_out,total_slot_us,ciphertext_decode_us" >"$out/run_measurements.csv"' 'for node in 4 7 10; do for iteration in 1 2 3; do printf "measured,%s,512,512,2,2,%s,%s,true,true,true,false,%s,%s\\n" "$node" "$workers" "$workers" "$((1000 + node + iteration))" "$((100 + node + iteration))" >>"$out/run_measurements.csv"; done; done' >"$parallel_decode_fake_bin/go"
+parallel_decode_real_date="$(command -v date)"
+printf '#!/bin/sh\nif [ "$1" = -u ] && [ "$2" = +%%Y-%%m-%%dT%%H:%%M:%%SZ ]; then printf "2026-09-27T00:00:00Z\\n"; else exec "%s" "$@"; fi\n' "$parallel_decode_real_date" >"$parallel_decode_fake_bin/date"
+chmod +x "$parallel_decode_fake_bin/date"
+printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'if [[ "$1" != run ]]; then exec "$PARALLEL_DECODE_REAL_GO" "$@"; fi' 'printf "%s\\n" "$*" >>"$PARALLEL_DECODE_FAKE_CALLS"' 'if [[ "${PARALLEL_DECODE_FAKE_FAIL:-}" == 1 ]]; then exit 7; fi' 'out=""; workers=""' 'while [[ "$#" -gt 0 ]]; do case "$1" in --out-dir) out="$2"; shift 2 ;; --max-decode-workers) workers="$2"; shift 2 ;; *) shift ;; esac; done' 'mkdir -p "$out"' 'printf "{\\"schema_version\\":\\"bloc-eval-suite/v3\\",\\"stream_mode\\":\\"persistent-lanes\\",\\"experiment_id\\":\\"parallel-decode-control\\",\\"status\\":\\"complete\\",\\"valid\\":true,\\"invalid_reason\\":null,\\"seed\\":20260621,\\"warmups\\":1,\\"repetitions\\":3,\\"repetition_blocks\\":1,\\"planned_runs\\":12,\\"planned_scenario_runs\\":{\\"n4-b512-libp2p\\":3,\\"n7-b512-libp2p\\":3,\\"n10-b512-libp2p\\":3},\\"bmax\\":512,\\"max_combine_workers\\":2,\\"max_decode_workers\\":%s,\\"timeout\\":\\"90s\\",\\"deadline\\":\\"12s\\",\\"execution_mode\\":\\"persistent\\",\\"scenarios\\":[{\\"id\\":\\"n4-b512-libp2p\\",\\"nodes\\":4,\\"threshold\\":3,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n7-b512-libp2p\\",\\"nodes\\":7,\\"threshold\\":5,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n10-b512-libp2p\\",\\"nodes\\":10,\\"threshold\\":7,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"}]}\\n" "$workers" >"$out/manifest.json"' 'printf "%s\\n" "phase,nodes,batch_size,bmax,max_combine_workers,effective_combine_workers,max_decode_workers,effective_decode_workers,success,consistent,deadline_met,timed_out,total_slot_us,ciphertext_decode_us" >"$out/run_measurements.csv"' 'for node in 4 7 10; do for iteration in 1 2 3; do printf "measured,%s,512,512,2,2,%s,%s,true,true,true,false,%s,%s\\n" "$node" "$workers" "$workers" "$((1000 + node + iteration))" "$((100 + node + iteration))" >>"$out/run_measurements.csv"; done; done' >"$parallel_decode_fake_bin/go"
 chmod +x "$parallel_decode_fake_bin/go"
 printf '%s\n' 'for evidence in manifest.json run_measurements.csv node_measurements.csv cluster_measurements.csv runs.jsonl scenario_summary.csv scenario_summary.json; do cp "$PARALLEL_DECODE_CONTROL_TEMPLATE/$evidence" "$out/$evidence"; done' 'cp -R "$PARALLEL_DECODE_CONTROL_TEMPLATE/runs" "$out/runs"' >>"$parallel_decode_fake_bin/go"
 set +e
-PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume
+PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" PARALLEL_DECODE_FAKE_FAIL=1 bash "$parallel_decode_runner" --campaign-id "$parallel_decode_id" --resume >/dev/null 2>&1
+status=$?
+set -e
+[[ "$status" -ne 0 ]] || { echo "parallel decode accepted a failed smoke attempt" >&2; exit 1; }
+PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" bash "$parallel_decode_runner" --campaign-id "$parallel_decode_id" --resume
 status=$?
 set -e
 [[ "$status" -eq 0 ]] || { echo "parallel decode resume did not recover a header-only invalid control smoke" >&2; exit 1; }
-[[ "$(wc -l <"$parallel_decode_fake_calls" | tr -d ' ')" -eq 1 ]] || { echo "parallel decode resume did not rerun exactly the invalid control smoke" >&2; exit 1; }
+[[ "$(wc -l <"$parallel_decode_fake_calls" | tr -d ' ')" -eq 2 ]] || { echo "parallel decode resume did not retain both control attempts" >&2; exit 1; }
+python3 - "$parallel_decode_root/attempts/control" <<'PY'
+import json, sys
+from pathlib import Path
+receipts = [json.loads(path.read_text()) for path in Path(sys.argv[1]).glob("*/receipt.json")]
+assert len(receipts) == 2 and {item["started_at"] for item in receipts} == {"2026-09-27T00:00:00Z"} and {item["exit_code"] for item in receipts} == {0, 7}, "parallel decode same-second attempts collided"
+PY
 find "$parallel_decode_root/diagnostic-attempts" -name manifest.json -type f | grep -q . || { echo "parallel decode resume did not preserve the invalid control diagnostic" >&2; exit 1; }
 find "$parallel_decode_root/attempts/control" -name receipt.json -type f | grep -q . || { echo "parallel decode retry did not retain its attempt receipt" >&2; exit 1; }
 grep -Fq '"status":"complete"' "$parallel_decode_root/accepted/smoke/control/manifest.json" || { echo "parallel decode control was not replaced with a complete artifact" >&2; exit 1; }
@@ -193,11 +222,19 @@ python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$
 assert_parallel_decode_report_rejected() {
   local label="$1"
   set +e
-  bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume --report-only >/dev/null 2>&1
+  bash "$parallel_decode_runner" --campaign-id "$parallel_decode_id" --resume --report-only >/dev/null 2>&1
   status=$?
   set -e
   [[ "$status" -ne 0 ]] || { echo "parallel decode report-only accepted $label" >&2; exit 1; }
 }
+
+bash "$parallel_decode_runner" --campaign-id "$parallel_decode_id" --resume --report-only >/dev/null
+printf 'dirty\n' >>"$parallel_decode_repo/.gitignore"
+assert_parallel_decode_report_rejected "a dirty source checkout"
+git -C "$parallel_decode_repo" checkout -- .gitignore
+printf 'unlisted\n' >"$parallel_decode_root/unlisted.txt"
+assert_parallel_decode_report_rejected "an unlisted retained file"
+rm "$parallel_decode_root/unlisted.txt"
 
 refresh_parallel_decode_hashes() {
   local refresh_inputs="$1"
@@ -256,6 +293,16 @@ assert_parallel_decode_report_rejected "final checksum drift"
 # have been recomputed around the damaged retained inputs.
 write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
 write_parallel_decode_receipt "$parallel_decode_root/accepted/smoke/candidate.receipt.json" candidate
+printf '{}\n' >"$parallel_decode_root/accepted/smoke/candidate/runs/measured-r001-n4-b512-libp2p/node-0-result.json"
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "corrupted nested node result evidence"
+
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+rm "$parallel_decode_root/accepted/smoke/candidate/runs/measured-r001-n4-b512-libp2p/node-0-result.json"
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "missing nested node result evidence"
+
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
 python3 - "$parallel_decode_root/accepted/benchmark/decode-b512.txt.receipt.json" <<'PY'
 import json, sys
 p=sys.argv[1]; x=json.load(open(p)); x["exit_code"]=143; open(p,"w").write(json.dumps(x))

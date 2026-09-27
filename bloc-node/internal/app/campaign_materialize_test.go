@@ -113,6 +113,29 @@ func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 		if _, _, _, err := buildMaterializedCampaignConfigs(bundle, c8iInventory, options); err != nil {
 			t.Fatalf("worker %d C8i materialization: %v", workers, err)
 		}
+		n7Inventory := campaignTestInventory("three-region")
+		for i := 0; i < 3; i++ {
+			id := len(n7Inventory.Nodes)
+			region := []string{"us-east-1", "eu-west-1", "eu-central-1"}[id%3]
+			n7Inventory.Nodes = append(n7Inventory.Nodes, ec2InventoryHost{
+				ID: id, Label: "operator", PrivateIP: fmt.Sprintf("10.0.0.%d", 20+id),
+				Region: region, Zone: region + "a", InstanceType: "c8i.xlarge",
+			})
+			bundle.Identity.Operators = append(bundle.Identity.Operators, campaignOperatorIdentity{
+				ID: uint64(id), P2PPeerID: fmt.Sprintf("peer-%d", id),
+			})
+		}
+		for i := range n7Inventory.Nodes {
+			n7Inventory.Nodes[i].InstanceType = "c8i.xlarge"
+		}
+		bundle.Identity.N = 7
+		bundle.Identity.Threshold = 5
+		if _, _, _, err := buildMaterializedCampaignConfigs(bundle, n7Inventory, options); err != nil {
+			t.Fatalf("n7 worker %d C8i materialization: %v", workers, err)
+		}
+		bundle.Identity.N = 4
+		bundle.Identity.Threshold = 3
+		bundle.Identity.Operators = bundle.Identity.Operators[:4]
 	}
 	bundle.Identity.BMax = 128
 	if _, _, _, err := buildMaterializedCampaignConfigs(bundle, c8iInventory, options); err == nil {

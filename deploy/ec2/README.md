@@ -306,6 +306,14 @@ Their provider-cache-free artifacts and checksum manifests are retained under
 `results/ec2/bloc-ec2-i36-tr-n4-b512-w4-p1/`. These preliminary n4 C8i
 results do not authorize a larger sweep or a p99 claim.
 
+Issue #37 separately authorizes the same B=512 matched `2/2` and `4/4`
+three-region `c8i.xlarge` pilot shape at n7/t5. Use separate verified n7
+bundles and experiment IDs while retaining the same private CRS, shares,
+encrypted corpus, source/image pair, five warmups, 30 measured slots in three
+blocks, and 12-second deadline. Confirm the seven-operator regional footprint
+and live quotas before launch, and prove authenticated cleanup before the
+second arm. n10, full-size runs, and p99 remain outside this pilot.
+
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the
 modulo-three topology. The generic same-AZ runner remains available for

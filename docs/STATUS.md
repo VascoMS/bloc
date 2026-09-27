@@ -103,6 +103,15 @@ absence checks passed, and both 231-entry checksum manifests verify. Earlier
 verified cleanup. The issue update is pending explicit publication approval
 after automatic approval review rejected the AWS evidence comment. These 30
 observations do not support p99, n7/n10, or thesis-latency claims.
+Issue #37 separately authorizes an n7/B=512 three-region C8i pilot with matched
+`2/2` and `4/4` arms, using the same 5-warmup/30-measurement/3-block schedule
+and 12-second deadline. Its narrow runner, materializer, and artifact guards
+now admit n7 while preserving the n4 and T3 contracts. Local n7/B=512
+`2/2` and `4/4` smokes each passed 3/3 successful, consistent, deadline-met
+measured slots with matching effective worker counts. Live offerings, 16-vCPU
+quotas, empty instance inventories, and on-demand rates were checked in all
+three regions. Source, image, and bundle preflight is in progress; no n7 AWS
+observations are accepted yet.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -801,10 +810,12 @@ release-candidate configuration contract are defined in
 1. Preserve issue #35's complete local bounded-decode campaign and issue #36's
    two accepted preliminary AWS arms with their distinct worker provenance,
    checksum manifests, and verified cleanup. Keep the p1/p2/p3 AWS attempts as
-   invalid diagnostics. Analyze the n4 C8i result before proposing any larger
-   worker sweep, n7/n10 run, or thesis-latency claim; each would need separate
-   authorization and evidence. Post the issue #36 validation outcome only
-   after the rejected GitHub publication receives explicit approval.
+   invalid diagnostics. Run only issue #37's separately authorized n7 C8i
+   `2/2` and `4/4` B=512 pilot arms after clean-source, image, bundle, live
+   quota/cost, and exact runner preflight; verify teardown between arms. Do not
+   extend this authorization to n10, 1,000 observations, or p99. Post the issue
+   #36 validation outcome only after the rejected GitHub publication receives
+   explicit approval.
 2. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as

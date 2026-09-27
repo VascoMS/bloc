@@ -958,9 +958,9 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         raise ValueError(f"{manifest_path}: operator instance type is invalid")
     if operator_instance_type == "c8i.xlarge" and (
         expected_topology != "three-region" or expected_phase != "extension-pilot"
-        or nodes != 4 or batches != [512]
+        or nodes not in {4, 7} or batches != [512]
     ):
-        raise ValueError(f"{manifest_path}: c8i.xlarge is restricted to the n4 B=512 three-region pilot")
+        raise ValueError(f"{manifest_path}: c8i.xlarge is restricted to n4/n7 B=512 three-region pilots")
     if trace_schema == "bloc-acs-trace/v3" and (
         expected_topology != "three-region"
         or expected_phase != "latency"

@@ -221,6 +221,27 @@ out at 45 and 90 minutes; after the focused changed-path race passed 20
 repetitions, the user explicitly waived that repository-wide race command. It
 must be reported as waived, not passed.
 
+Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
+matched-worker comparison using `2/2` and `4/4`. Each arm retains five
+warmups, 30 measured slots in three balanced blocks, trace-off
+`persistent-lanes`, and the 12-second deadline. The exact n7 C8i guards admit
+only this shape; n10 C8i remains disallowed. Freeze one clean source and
+digest-pinned image pair, write and independently verify two manifests sharing
+the same CRS, shares, and encrypted corpus, then run local smoke and live
+offering/quota/cost/absence preflight. Validate every retained AWS phase,
+checksums, worker provenance, and fresh authenticated cleanup before accepting
+an arm or starting the next one. Thirty observations are preliminary only.
+The preflight local smokes at `results/local/i37-n7-c8i-preflight/worker-2-2/`
+and `worker-4-4/` each passed 3/3 successful, consistent, deadline-met
+measured slots with effective worker counts matching configuration. Their
+total-slot p50 values were `3521.499 ms` and `3399.531 ms`; these are local
+checks, not AWS results. Live read checks on 2026-09-27 found the selected C8i
+offering and a 16-vCPU Standard On-Demand quota in each region, with no active
+instances. The n7 C8i placement would use 14/8/8 vCPUs, including the T3
+controller. Current on-demand rates imply about `$1.41302/hour` for the fleet;
+keep the two capped arms and transfer/storage/IPv4 allowance inside the
+combined `$30` stop ceiling.
+
 Issue #36 is a separately authorized preliminary n4/B=512 three-region AWS
 worker comparison. The matched `c8i.xlarge` operator arms use combine/decode
 worker pairs `2/2` and `4/4`, a `t3.small` controller, trace-off

@@ -133,10 +133,11 @@ final_validate_campaign_contract() {
   case "$FINAL_OPERATOR_INSTANCE_TYPE" in
     t3.small) ;;
     c8i.xlarge)
-      [[ "$FINAL_TOPOLOGY" == three-region && "$FINAL_PHASE" == extension-pilot && "$FINAL_NODE_COUNT" == 4 && "$FINAL_BATCH_SIZE" == 512 &&
+      [[ "$FINAL_TOPOLOGY" == three-region && "$FINAL_PHASE" == extension-pilot &&
+         ( "$FINAL_NODE_COUNT" == 4 || "$FINAL_NODE_COUNT" == 7 ) && "$FINAL_BATCH_SIZE" == 512 &&
          "$FINAL_MAX_COMBINE_WORKERS" == "$FINAL_MAX_DECODE_WORKERS" &&
          ( "$FINAL_MAX_COMBINE_WORKERS" == 2 || "$FINAL_MAX_COMBINE_WORKERS" == 4 ) ]] ||
-        final_die "c8i.xlarge is restricted to the n4 B=512 three-region worker 2/2 or 4/4 extension pilot" || return
+        final_die "c8i.xlarge is restricted to n4/n7 B=512 three-region worker 2/2 or 4/4 extension pilots" || return
       expected_workers="$FINAL_MAX_COMBINE_WORKERS"
       ;;
     *) final_die "operator instance type must be t3.small or c8i.xlarge"; return ;;

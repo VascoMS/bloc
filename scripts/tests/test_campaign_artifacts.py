@@ -750,6 +750,28 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                 artifacts.assert_final_phase(root, "three-region", "extension-pilot")
                 shutil.rmtree(root)
 
+    def test_final_c8i_n7_pilot_accepts_matched_worker_arms(self):
+        for workers in (2, 4):
+            with self.subTest(workers=workers):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=7, batches=(512,),
+                                       operator_instance_type="c8i.xlarge", combine_workers=workers,
+                                       decode_workers=workers)
+                try:
+                    artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_final_c8i_n10_pilot_remains_disallowed(self):
+        root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                               warmups_override=5, stream_mode="persistent-lanes",
+                               topology="three-region", nodes=10, batches=(512,),
+                               operator_instance_type="c8i.xlarge", combine_workers=2,
+                               decode_workers=2)
+        with self.assertRaisesRegex(ValueError, "c8i.xlarge is restricted"):
+            artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+
     def test_final_c8i_n4_pilot_rejects_instance_placement_drift(self):
         root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
                                warmups_override=5, stream_mode="persistent-lanes",

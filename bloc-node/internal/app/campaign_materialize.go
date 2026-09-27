@@ -154,10 +154,10 @@ func validateCampaignInventoryPlacement(topology string, controller *ec2Inventor
 	operatorInstanceType := "t3.small"
 	if len(nodes) > 0 && nodes[0].InstanceType == "c8i.xlarge" {
 		workers := bundle.Manifest.MaxCombineWorkers
-		if topology != "T2-three-region" || len(nodes) != 4 || bundle.Identity.BMax != 512 ||
+		if topology != "T2-three-region" || (len(nodes) != 4 && len(nodes) != 7) || bundle.Identity.BMax != 512 ||
 			(workers != 2 && workers != 4) || bundle.Manifest.MaxDecodeWorkers != workers ||
 			bundle.Identity.Limits.MaxCombineWorkers != workers || bundle.Identity.Limits.MaxDecodeWorkers != workers {
-			return fmt.Errorf("c8i.xlarge operators require the n4 BMax-512 matched-worker three-region pilot")
+			return fmt.Errorf("c8i.xlarge operators require an n4/n7 BMax-512 matched-worker three-region pilot")
 		}
 		operatorInstanceType = "c8i.xlarge"
 	}

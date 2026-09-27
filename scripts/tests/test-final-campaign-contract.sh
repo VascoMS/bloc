@@ -49,7 +49,7 @@ if final_validate_ecr_image "${bloc_image/us-east-1/eu-west-1}"; then
   exit 1
 fi
 mkdir -p "$fixture/n4" "$fixture/n7" "$fixture/n10" \
-  "$fixture/n4-b512" "$fixture/n4-b512-4" "$fixture/n7-b512" "$fixture/n10-b512" "$fixture/fake-bin"
+  "$fixture/n4-b512" "$fixture/n4-b512-4" "$fixture/n7-b512" "$fixture/n7-b512-2" "$fixture/n7-b512-4" "$fixture/n10-b512" "$fixture/fake-bin"
 printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":4,"threshold":3,"bmax":128,"max_combine_workers":1,"max_decode_workers":1}\n' \
   "$source_sha" "$bloc_image" "$mempool_image" >"$fixture/n4/bundle-manifest.json"
 printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":7,"threshold":5,"bmax":128,"max_combine_workers":1,"max_decode_workers":1}\n' \
@@ -62,6 +62,11 @@ printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s"
   "$source_sha" "$bloc_image" "$mempool_image" >"$fixture/n4-b512-4/bundle-manifest.json"
 printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":7,"threshold":5,"bmax":512,"max_combine_workers":2,"max_decode_workers":1}\n' \
   "$source_sha" "$bloc_image" "$mempool_image" >"$fixture/n7-b512/bundle-manifest.json"
+for workers in 2 4; do
+  printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":7,"threshold":5,"bmax":512,"max_combine_workers":%d,"max_decode_workers":%d}\n' \
+    "$source_sha" "$bloc_image" "$mempool_image" "$workers" "$workers" >"$fixture/n7-b512-$workers/bundle-manifest.json"
+  printf '{"limits":{"max_combine_workers":%d,"max_decode_workers":%d}}\n' "$workers" "$workers" >"$fixture/n7-b512-$workers/cluster-identity.json"
+done
 printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":10,"threshold":7,"bmax":512,"max_combine_workers":2,"max_decode_workers":1}\n' \
   "$source_sha" "$bloc_image" "$mempool_image" >"$fixture/n10-b512/bundle-manifest.json"
 for root in n4 n7 n10; do
@@ -162,6 +167,16 @@ expect_success "$runner" --topology three-region --phase extension-pilot --batch
 grep -Fq 'operator_instance_type=c8i.xlarge' "$fixture/stdout"
 expect_success "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --operator-instance-type c8i.xlarge --validate-only
+for workers in 2 4; do
+  expect_success "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512-$workers" --node-count 7 "${common_args[@]}" \
+    --stream-mode persistent-lanes --max-combine-workers "$workers" --max-decode-workers "$workers" --operator-instance-type c8i.xlarge --validate-only
+done
+expect_failure "$runner" --topology same-az --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512-2" --node-count 7 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
+expect_failure "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n7-b512-2" --node-count 7 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
+expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512-4" --node-count 7 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --validate-only
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \

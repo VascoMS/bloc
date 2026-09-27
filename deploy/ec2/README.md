@@ -272,6 +272,20 @@ cost, lifecycle, and cleanup gates; the local 90-second startup harness does
 not alter this runbook's 12-second deadline. The pre-hardening 20260925 result
 and nonzero sandbox EPERM attempt are diagnostics, never EC2 inputs.
 
+Issue #36 authorizes only a preliminary n4/B=512 three-region comparison on
+`c8i.xlarge` operators and the existing `t3.small` controller. Its two
+independent `extension-pilot` arms use matched combine/decode worker pairs
+`2/2` and `4/4`, 5 warmups and 30 measured attempts each. Pass
+`--operator-instance-type c8i.xlarge` with the matching
+`--max-combine-workers` and `--max-decode-workers` values. The runner and
+artifact validator reject other C8i shapes and retain the earlier T3
+contracts. Generate separate verified BMax-512 bundle manifests from the same
+CRS, shares, and encrypted corpus, with only the worker limits changed. The
+operator inventory and phase manifest must record the C8i shape. Each arm
+requires its own unique experiment ID and authenticated empty-resource cleanup
+before the next arm. These 30-observation cells are preliminary and cannot
+support p99 or be pooled with earlier T3 results.
+
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the
 modulo-three topology. The generic same-AZ runner remains available for

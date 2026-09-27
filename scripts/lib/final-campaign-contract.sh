@@ -10,6 +10,7 @@ Usage: run-final-campaign.sh --topology same-az|three-region
   [--batch-size 8|32|128|512]
   [--max-combine-workers 1..64]
   [--max-decode-workers 1..64]
+  [--operator-instance-type t3.small|c8i.xlarge]
   [--stream-mode fresh|persistent|persistent-lanes]
   [--acs-trace-schema bloc-acs-trace/v1|bloc-acs-trace/v2|bloc-acs-trace/v3]
   [--validate-only | --execute-live]
@@ -31,6 +32,7 @@ final_parse_campaign_args() {
   FINAL_EXPERIMENT_ID="" FINAL_ADMIN_CIDR="" FINAL_AWS_PROFILE=""
   FINAL_ACS_TRACE_SCHEMA="" FINAL_STREAM_MODE=fresh FINAL_BATCH_SIZE=""
   FINAL_BMAX="" FINAL_MAX_COMBINE_WORKERS=1 FINAL_MAX_DECODE_WORKERS=1
+  FINAL_OPERATOR_INSTANCE_TYPE=t3.small
   FINAL_VALIDATE_ONLY=0 FINAL_EXECUTE_LIVE=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -47,6 +49,7 @@ final_parse_campaign_args() {
       --batch-size) final_take_value "$1" "${2-}" || return; FINAL_BATCH_SIZE="$2"; shift 2 ;;
       --max-combine-workers) final_take_value "$1" "${2-}" || return; FINAL_MAX_COMBINE_WORKERS="$2"; shift 2 ;;
       --max-decode-workers) final_take_value "$1" "${2-}" || return; FINAL_MAX_DECODE_WORKERS="$2"; shift 2 ;;
+      --operator-instance-type) final_take_value "$1" "${2-}" || return; FINAL_OPERATOR_INSTANCE_TYPE="$2"; shift 2 ;;
       --stream-mode) final_take_value "$1" "${2-}" || return; FINAL_STREAM_MODE="$2"; shift 2 ;;
       --acs-trace-schema) final_take_value "$1" "${2-}" || return; FINAL_ACS_TRACE_SCHEMA="$2"; shift 2 ;;
       --validate-only) FINAL_VALIDATE_ONLY=1; shift ;;
@@ -127,6 +130,17 @@ final_validate_campaign_contract() {
     7) expected_threshold=5 ;;
     10) expected_threshold=7 ;;
   esac
+  case "$FINAL_OPERATOR_INSTANCE_TYPE" in
+    t3.small) ;;
+    c8i.xlarge)
+      [[ "$FINAL_TOPOLOGY" == three-region && "$FINAL_PHASE" == extension-pilot && "$FINAL_NODE_COUNT" == 4 && "$FINAL_BATCH_SIZE" == 512 &&
+         "$FINAL_MAX_COMBINE_WORKERS" == "$FINAL_MAX_DECODE_WORKERS" &&
+         ( "$FINAL_MAX_COMBINE_WORKERS" == 2 || "$FINAL_MAX_COMBINE_WORKERS" == 4 ) ]] ||
+        final_die "c8i.xlarge is restricted to the n4 B=512 three-region worker 2/2 or 4/4 extension pilot" || return
+      expected_workers="$FINAL_MAX_COMBINE_WORKERS"
+      ;;
+    *) final_die "operator instance type must be t3.small or c8i.xlarge"; return ;;
+  esac
   [[ -f "$manifest" ]] || final_die "bundle manifest is missing" || return
   [[ -f "$identity" ]] || final_die "bundle identity is missing" || return
   [[ "$FINAL_MAX_COMBINE_WORKERS" -eq "$expected_workers" ]] || final_die "requested combine workers do not match campaign cell" || return
@@ -168,4 +182,5 @@ final_print_campaign_contract() {
   printf 'bmax=%s\n' "$FINAL_BMAX"
   printf 'max_combine_workers=%s\n' "$FINAL_MAX_COMBINE_WORKERS"
   printf 'max_decode_workers=%s\n' "$FINAL_MAX_DECODE_WORKERS"
+  printf 'operator_instance_type=%s\n' "$FINAL_OPERATOR_INSTANCE_TYPE"
 }

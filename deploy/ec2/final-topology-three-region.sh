@@ -10,6 +10,7 @@ final_three_region_repository_arn() {
 
 final_three_region_prepare_files() {
   local artifact_root="$1" node_count="$2" work bloc_arn mempool_arn key_root
+  local operator_instance_type="${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}"
   work="$artifact_root/generated-public/terraform"
   mkdir -p "$work"
   cp "$FINAL_REPO_ROOT/deploy/ec2/terraform-three-region/"*.tf "$work/"
@@ -32,7 +33,7 @@ final_three_region_prepare_files() {
     printf 'primary_region = "us-east-1"\nsecondary_region = "eu-west-1"\ntertiary_region = "eu-central-1"\n'
     printf 'primary_availability_zone = "us-east-1a"\nsecondary_availability_zone = "eu-west-1a"\ntertiary_availability_zone = "eu-central-1a"\n'
     printf 'name_prefix = "%s"\nnode_count = %s\n' "$FINAL_EXPERIMENT_ID" "$node_count"
-    printf 'operator_instance_type = "t3.small"\ncontroller_instance_type = "t3.small"\n'
+    printf 'operator_instance_type = "%s"\ncontroller_instance_type = "t3.small"\n' "$operator_instance_type"
     printf 'controller_root_volume_size = 16\n'
     printf 'cpu_credits = "unlimited"\n'
     printf 'primary_key_name = "%s"\n' "$FINAL_THREE_REGION_PRIMARY_KEY_NAME"
@@ -44,13 +45,13 @@ final_three_region_prepare_files() {
 }
 
 final_three_region_validate_inventory() {
-  local inventory="$1" node_count="$2"
-  jq -e --argjson count "$node_count" '
+  local inventory="$1" node_count="$2" operator_instance_type="${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}"
+  jq -e --argjson count "$node_count" --arg operator_instance_type "$operator_instance_type" '
     .controller.region == "us-east-1" and
     .controller.instance_type == "t3.small" and
     (.controller.zone | type == "string" and length > 0) and
     (.nodes | length) == $count and
-    (all(.nodes[]; .instance_type == "t3.small" and (.zone | type == "string" and length > 0))) and
+    (all(.nodes[]; .instance_type == $operator_instance_type and (.zone | type == "string" and length > 0))) and
     (all(.nodes[]; .region == (["us-east-1", "eu-west-1", "eu-central-1"][.id % 3])))
   ' "$inventory" >/dev/null
 }

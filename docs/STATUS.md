@@ -784,9 +784,14 @@ release-candidate configuration contract are defined in
 ## Immediate Next Actions
 
 1. Issue #35's local bounded-decode campaign is complete. Preserve its worker
-   one/two provenance, rejected/interrupted diagnostics, and local-only scope;
-   do not start AWS activity without separate authorization for a reviewed
-   source/bundle/image and EC2 procedure.
+   one/two provenance, rejected/interrupted diagnostics, and local-only scope.
+   Issue #36 separately authorizes preparation of two n4/B=512 three-region
+   `c8i.xlarge` preliminary arms at combine/decode workers `2/2` and `4/4`.
+   A focused local 4/4 integrated smoke passed three of three consistent,
+   deadline-met B=512 measurements with both effective counts equal to four;
+   it is local preflight evidence only.
+   Freeze and validate the new source, images, bundles, cost ceiling, and EC2
+   procedure before any live allocation.
 2. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as
@@ -802,10 +807,9 @@ release-candidate configuration contract are defined in
    continuations, but keep the new worker-two B=512 rows separate. The n10/B=512
    cell is a negative performance boundary and does not qualify for a
    continuation.
-6. Any issue #35 deployment follow-up needs separate authorization and must
-   retain issue #33's phase breakdown, issue #34's combine-worker curve, and
-   the new decode campaign as distinct evidence. None authorizes p99 or a
-   1,000-observation continuation.
+6. Keep issue #36's AWS rows, issue #33's phase breakdown, issue #34's local
+   combine-worker curve, and issue #35's local decode campaign distinct. The
+   n4 pilot does not authorize n7/n10, p99, or a 1,000-observation continuation.
 7. Leave issue #15 open and paused for resource collection. Do not admit its
    resource-phase rows, rejected attempts, or any older source/image results
    into issue #30's p99 distributions.

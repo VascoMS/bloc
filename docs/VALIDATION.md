@@ -221,6 +221,26 @@ out at 45 and 90 minutes; after the focused changed-path race passed 20
 repetitions, the user explicitly waived that repository-wide race command. It
 must be reported as waived, not passed.
 
+Issue #36 is a separately authorized preliminary n4/B=512 three-region AWS
+worker comparison. The matched `c8i.xlarge` operator arms use combine/decode
+worker pairs `2/2` and `4/4`, a `t3.small` controller, trace-off
+`persistent-lanes`, five warmups, 30 measured attempts in three balanced
+blocks, and the unchanged 12-second slot deadline. Both arms must bind one
+clean committed source and digest-pinned image pair, use the same CRS, shares,
+encrypted corpus, placement, and schedule, and have distinct verified bundle
+manifests and experiment IDs. Each arm must pass the exact runner contract,
+retained attempt and worker-provenance checks, phase validation, teardown,
+empty Terraform state, and fresh authenticated regional/IAM absence checks.
+Check live offerings, the 16-vCPU regional quotas, prices, and the approved
+combined spending ceiling before launch. Retain failed attempts and do not
+claim p99, pool these rows with T3 pilots, or continue to n7/n10 or 1,000
+observations under this authorization.
+The local 4/4 preflight at
+`results/local/i36-n4-c8i-preflight/worker-4-4/` passed three of three measured
+n4/B=512 slots with successful, consistent, deadline-met outcomes and effective
+combine/decode counts of four. Its total-slot p50 was `1,806.952 ms`; it is
+local-only validation, not AWS evidence.
+
 The deployable issue #33 contract is frozen at source
 `7d462dc58e6c6a2f763deeded120cd9891fecd63`, BLOC image
 `632783683536.dkr.ecr.us-east-1.amazonaws.com/bloc-node@sha256:16c57d493ddf21c61841c791b5c0466902f3d1b6ef0bdd6a93ea0dd4078e3846`,

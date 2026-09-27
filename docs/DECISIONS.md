@@ -785,3 +785,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Related files: `bte/btd-impl-main/be/cluster.go`,
   `bte/btd-impl-main/be/decode_parallel.go`, `bloc-node/internal/app/node.go`,
   `docs/modules/bte.md`, `docs/modules/bloc-node.md`, `docs/VALIDATION.md`
+
+## 0033. Use a matched n4 C8i pilot for joint worker scaling
+
+- Date: 2026-09-27
+- Status: Accepted
+- Context: Local issue #34 and #35 scaling results used more runnable CPUs than the accepted `t3.small` AWS deployment provides. The current 16-vCPU quota in each region admits n4 with 4-vCPU operators and a 2-vCPU US controller.
+- Options considered: compare new workers against historical T3 rows; run a full n4/n7/n10 matrix immediately; or begin with two matched n4 arms on one larger operator class.
+- Decision: Issue #36 first compares B=512 combine/decode worker pairs `2/2` and `4/4` on `c8i.xlarge` operators in the same three-region n4 topology. Keep the `t3.small` controller, 30-observation extension-pilot schedule, 12-second deadline, and all lifecycle and cleanup gates. Reuse the same generated CRS, shares, and encrypted corpus across the two independently verified bundles.
+- Rationale: Equal operator hardware and cryptographic workload isolate the joint worker-setting effect while fitting the current quotas. The smaller pilot bounds cost and tests the new EC2 shape before any larger committee.
+- Consequences: Historical T3 evidence remains separate. The pilot cannot support p99, a thesis-latency claim, or n7/n10/full continuation. New source, image, bundle, cost, and cleanup checks are mandatory before and after live execution.
+- Related files: `deploy/ec2/terraform-three-region/`, `scripts/lib/final-campaign-contract.sh`, `scripts/lib/campaign_artifacts.py`, `docs/VALIDATION.md`, `deploy/ec2/README.md`

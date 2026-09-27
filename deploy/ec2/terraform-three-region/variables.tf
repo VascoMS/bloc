@@ -78,8 +78,8 @@ variable "operator_instance_type" {
   default = "t3.small"
 
   validation {
-    condition     = var.operator_instance_type == "t3.small"
-    error_message = "The accepted three-region campaign requires t3.small operators."
+    condition     = contains(["t3.small", "c8i.xlarge"], var.operator_instance_type)
+    error_message = "The three-region campaign requires t3.small or c8i.xlarge operators."
   }
 }
 

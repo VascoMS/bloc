@@ -950,6 +950,18 @@ if [[ "${1:-}" == three-region ]]; then
     echo "three-region inventory validator accepted invalid id-to-region placement" >&2
     exit 1
   fi
+  c8i_root="$fixture/three-region-c8i-adapter"
+  FINAL_OPERATOR_INSTANCE_TYPE=c8i.xlarge
+  final_three_region_prepare_files "$c8i_root" 4 || exit 1
+  grep -Fq 'operator_instance_type = "c8i.xlarge"' "$c8i_root/generated-public/terraform/campaign.auto.tfvars"
+  [[ "$(grep -c 'dynamic "credit_specification"' "$c8i_root/generated-public/terraform/main.tf")" -eq 3 ]]
+  jq -n '{controller:{instance_type:"t3.small",region:"us-east-1",zone:"us-east-1a"},nodes:[range(0;4)|{id:.,instance_type:"c8i.xlarge",region:(["us-east-1","eu-west-1","eu-central-1"][.%3]),zone:"test-zone"}]}' >"$c8i_root/inventory.json"
+  final_three_region_validate_inventory "$c8i_root/inventory.json" 4
+  if final_three_region_validate_inventory "$inventory" 10; then
+    echo "c8i inventory validator accepted t3.small operators" >&2
+    exit 1
+  fi
+  unset FINAL_OPERATOR_INSTANCE_TYPE
   [[ "$(final_topology_key_for_host '{"region":"us-east-1"}')" == "$FINAL_THREE_REGION_PRIMARY_KEY_PATH" ]]
   [[ "$(final_topology_key_for_host '{"region":"eu-west-1"}')" == "$FINAL_THREE_REGION_SECONDARY_KEY_PATH" ]]
   [[ "$(final_topology_key_for_host '{"region":"eu-central-1"}')" == "$FINAL_THREE_REGION_TERTIARY_KEY_PATH" ]]

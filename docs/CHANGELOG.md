@@ -13,6 +13,8 @@ Use [STATUS.md](STATUS.md) for current blockers, evidence, and next actions.
 
 ## Entries
 
+- 2026-09-27 | `M5` | issue #36 C8i n4 pilot preparation | added a constrained three-region `c8i.xlarge` operator option for matched B=512 worker `2/2` and `4/4` extension pilots, conditional T3 credit settings, and instance/worker provenance validation | make a higher-vCPU preliminary AWS comparison possible without changing the accepted T3 campaign contract | three-region Terraform adapter/module, final campaign contract/lifecycle, artifact validator and focused tests, deployment/validation/decision/status docs | focused contract, lifecycle, 72 artifact, runner-portability, and Terraform validation pass; local 4/4 B=512 integration smoke passed 3/3 consistent, deadline-met slots; no AWS allocation or image publication yet | freeze reviewed source and images, prepare matched verified bundles, check the cost ceiling, then run separately retained n4 pilot arms with cleanup between them
+
 - 2026-09-27 | `M5` | issue #35 final retained-evidence review | validated
   each smoke's JSONL and node CSV outcome/config against its run row, plus
   each nested node result against its JSONL run and B=512 shape; made report-only

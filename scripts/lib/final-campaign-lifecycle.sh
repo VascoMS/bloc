@@ -88,6 +88,7 @@ final_run_campaign_lifecycle() {
     --arg deadline "$FINAL_DEADLINE" --arg sampler "$FINAL_SAMPLER" --argjson warmups "$FINAL_WARMUPS" \
     --argjson repetitions "$FINAL_REPETITIONS" --argjson blocks "$FINAL_BLOCKS" --argjson seed "$FINAL_SEED" \
     --arg batches "$FINAL_BATCHES" --argjson max_combine_workers "$FINAL_MAX_COMBINE_WORKERS" --argjson max_decode_workers "$FINAL_MAX_DECODE_WORKERS" \
+    --arg operator_instance_type "${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}" \
     --arg acs_trace_schema "${FINAL_ACS_TRACE_SCHEMA:-}" --arg stream_mode "${FINAL_STREAM_MODE:-fresh}" \
     --slurpfile bundle "$FINAL_BUNDLE_ROOT/bundle-manifest.json" \
     '{schema_version:"bloc-final-campaign-phase-v1",status:$status,phase:$phase,topology:$topology,node_count:$n,
@@ -95,6 +96,7 @@ final_run_campaign_lifecycle() {
       public_config_id:$bundle[0].public_config_id,encrypted_corpus_id:$bundle[0].encrypted_corpus_id,
       batches:($batches | split(",") | map(tonumber)),seed:$seed,deadline:$deadline,warmups:$warmups,repetitions:$repetitions,blocks:$blocks,
       sampler:$sampler,acs_trace_schema:$acs_trace_schema,stream_mode:$stream_mode,max_combine_workers:$max_combine_workers,max_decode_workers:$max_decode_workers,
+      operator_instance_type:$operator_instance_type,
       execution_mode:"persistent",echo_mode:"broadcast",selective_echo_enabled:false}' \
     >"$artifact_root/manifest.json"
   if [[ "$status" -eq 0 ]]; then

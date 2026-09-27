@@ -463,7 +463,10 @@ resource "aws_instance" "primary_operator" {
     http_put_response_hop_limit = 2
   }
 
-  credit_specification { cpu_credits = var.cpu_credits }
+  dynamic "credit_specification" {
+    for_each = var.operator_instance_type == "t3.small" ? [1] : []
+    content { cpu_credits = var.cpu_credits }
+  }
   root_block_device {
     encrypted             = true
     delete_on_termination = true
@@ -491,7 +494,10 @@ resource "aws_instance" "secondary_operator" {
     http_put_response_hop_limit = 2
   }
 
-  credit_specification { cpu_credits = var.cpu_credits }
+  dynamic "credit_specification" {
+    for_each = var.operator_instance_type == "t3.small" ? [1] : []
+    content { cpu_credits = var.cpu_credits }
+  }
   root_block_device {
     encrypted             = true
     delete_on_termination = true
@@ -519,7 +525,10 @@ resource "aws_instance" "tertiary_operator" {
     http_put_response_hop_limit = 2
   }
 
-  credit_specification { cpu_credits = var.cpu_credits }
+  dynamic "credit_specification" {
+    for_each = var.operator_instance_type == "t3.small" ? [1] : []
+    content { cpu_credits = var.cpu_credits }
+  }
   root_block_device {
     encrypted             = true
     delete_on_termination = true

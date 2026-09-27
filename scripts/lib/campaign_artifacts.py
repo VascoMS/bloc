@@ -953,6 +953,14 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         or (nodes != 10 and batches[0] != 512)
     ):
         raise ValueError(f"{manifest_path}: extension batch schedule is invalid")
+    operator_instance_type = manifest.get("operator_instance_type", "t3.small")
+    if operator_instance_type not in {"t3.small", "c8i.xlarge"}:
+        raise ValueError(f"{manifest_path}: operator instance type is invalid")
+    if operator_instance_type == "c8i.xlarge" and (
+        expected_topology != "three-region" or expected_phase != "extension-pilot"
+        or nodes != 4 or batches != [512]
+    ):
+        raise ValueError(f"{manifest_path}: c8i.xlarge is restricted to the n4 B=512 three-region pilot")
     if trace_schema == "bloc-acs-trace/v3" and (
         expected_topology != "three-region"
         or expected_phase != "latency"
@@ -993,11 +1001,16 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         return value
 
     expected_decode_workers = decode_workers_value(manifest, manifest_path)
+    if operator_instance_type == "c8i.xlarge":
+        configured_combine_workers = manifest.get("max_combine_workers")
+        if type(configured_combine_workers) is not int or configured_combine_workers not in {2, 4} or expected_decode_workers != configured_combine_workers:
+            raise ValueError(f"{manifest_path}: c8i.xlarge requires matched worker counts 2/2 or 4/4")
+        expected_combine_workers = configured_combine_workers
 
     def require_combine_workers(payload, path, *, nested=False):
         value = payload.get("limits", {}).get("max_combine_workers") if nested else payload.get("max_combine_workers")
         if value is None:
-            if expected_combine_workers == 2:
+            if expected_combine_workers != 1:
                 raise ValueError(f"{path}: combine worker provenance is missing")
             value = 1
         if int(value) != expected_combine_workers:
@@ -1006,7 +1019,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     def csv_combine_workers(row, field, context):
         value = row.get(field)
         if value in (None, ""):
-            if expected_combine_workers == 2:
+            if expected_combine_workers != 1:
                 raise ValueError(f"{context}: {field} provenance is missing")
             return 1
         try:
@@ -1050,7 +1063,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         bundle = json.loads(bundle_path.read_text(encoding="utf-8-sig"))
         require_combine_workers(bundle, bundle_path)
         require_decode_workers(bundle, bundle_path)
-    elif expected_combine_workers == 2 or expected_decode_workers != 1:
+    elif expected_combine_workers != 1 or expected_decode_workers != 1:
         raise ValueError(f"{bundle_path}: decode worker provenance is missing")
     require_combine_workers(cluster, cluster_path, nested=True)
     require_combine_workers(remote, remote_path)
@@ -1070,10 +1083,16 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     placement = inventory.get("nodes", [])
     if len(placement) != nodes or {int(node["id"]) for node in placement} != set(range(nodes)):
         raise ValueError(f"{phase_root}: placement is incomplete")
-    deployment_vcpus = {"t3.small": 2}
+    deployment_vcpus = {"t3.small": 2, "c8i.xlarge": 4}
+    controller = inventory.get("controller")
+    if operator_instance_type == "c8i.xlarge" and (
+        not isinstance(controller, dict) or controller.get("instance_type") != "t3.small"
+        or controller.get("region") != "us-east-1"
+    ):
+        raise ValueError(f"{phase_root}: controller placement is invalid")
     node_vcpus = {}
     for node in placement:
-        if node.get("instance_type") != "t3.small" or not node.get("region") or not node.get("zone"):
+        if node.get("instance_type") != operator_instance_type or not node.get("region") or not node.get("zone"):
             raise ValueError(f"{phase_root}: placement is invalid")
         node_vcpus[int(node["id"])] = deployment_vcpus[node["instance_type"]]
         if expected_topology == "same-az" and (node["region"], node["zone"]) != ("us-east-1", "us-east-1a"):

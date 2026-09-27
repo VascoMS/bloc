@@ -378,7 +378,8 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         self.temp.cleanup()
 
     def make_phase(self, phase="readiness-pilot", attempts=3, blocks_override=None, warmups_override=None,
-                   stream_mode="fresh", topology="same-az", nodes=4, batches=(8, 32, 128), decode_workers=1):
+                   stream_mode="fresh", topology="same-az", nodes=4, batches=(8, 32, 128), decode_workers=1,
+                   operator_instance_type="t3.small", combine_workers=None):
         root = self.root / phase
         root.mkdir(parents=True)
         blocks = blocks_override if blocks_override is not None else (1 if phase == "readiness-pilot" else 10)
@@ -389,8 +390,9 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         mempool = "123456789012.dkr.ecr.us-east-1.amazonaws.com/mempool-il@sha256:" + "b" * 64
         threshold = {4: 3, 7: 5, 10: 7}[nodes]
         bmax = 512 if tuple(batches) == (512,) else 128
-        combine_workers = 2 if bmax == 512 else 1
-        effective_decode_workers = min(decode_workers, min(batches), 2)
+        if combine_workers is None:
+            combine_workers = 2 if bmax == 512 else 1
+        effective_decode_workers = min(decode_workers, min(batches), 4 if operator_instance_type == "c8i.xlarge" else 2)
         artifacts.write_json(root / "manifest.json", {
             "schema_version": "bloc-final-campaign-phase-v1", "status": "complete",
             "topology": topology, "phase": phase, "node_count": nodes,
@@ -405,6 +407,7 @@ class FinalCampaignArtifactTests(unittest.TestCase):
             "selective_echo_enabled": False,
             "max_combine_workers": combine_workers,
             "max_decode_workers": decode_workers,
+            "operator_instance_type": operator_instance_type,
         })
         artifacts.write_json(root / "frozen-inputs.json", {
             "version": "bloc-campaign-bundle-v1", "source_sha": source,
@@ -437,10 +440,12 @@ class FinalCampaignArtifactTests(unittest.TestCase):
             "max_decode_workers": decode_workers,
         })
         regions = ["us-east-1", "eu-west-1", "eu-central-1"]
-        artifacts.write_json(root / "inventory.json", {"nodes": [
+        artifacts.write_json(root / "inventory.json", {"controller": {
+            "region": "us-east-1", "zone": "us-east-1a", "instance_type": "t3.small",
+        }, "nodes": [
             {"id": i, "region": regions[i % 3] if topology == "three-region" else "us-east-1",
              "zone": (regions[i % 3] + "a") if topology == "three-region" else "us-east-1a",
-             "instance_type": "t3.small"}
+             "instance_type": operator_instance_type}
             for i in range(nodes)
         ]})
         scenario = root / "scenarios/controller/results"
@@ -733,6 +738,39 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                                nodes=10, batches=(128,))
 
         artifacts.assert_final_phase(root, "same-az", "extension-pilot")
+
+    def test_final_c8i_n4_pilot_accepts_matched_worker_arms(self):
+        for workers in (2, 4):
+            with self.subTest(workers=workers):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=4, batches=(512,),
+                                       operator_instance_type="c8i.xlarge", combine_workers=workers,
+                                       decode_workers=workers)
+                artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                shutil.rmtree(root)
+
+    def test_final_c8i_n4_pilot_rejects_instance_placement_drift(self):
+        root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                               warmups_override=5, stream_mode="persistent-lanes",
+                               topology="three-region", nodes=4, batches=(512,),
+                               operator_instance_type="c8i.xlarge", combine_workers=4,
+                               decode_workers=4)
+        inventory_path = root / "inventory.json"
+        inventory = json.loads(inventory_path.read_text(encoding="utf-8"))
+        inventory["nodes"][0]["instance_type"] = "t3.small"
+        artifacts.write_json(inventory_path, inventory)
+        with self.assertRaisesRegex(ValueError, "placement is invalid"):
+            artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+
+    def test_final_c8i_n4_pilot_rejects_unmatched_workers(self):
+        root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                               warmups_override=5, stream_mode="persistent-lanes",
+                               topology="three-region", nodes=4, batches=(512,),
+                               operator_instance_type="c8i.xlarge", combine_workers=4,
+                               decode_workers=2)
+        with self.assertRaisesRegex(ValueError, "matched worker counts"):
+            artifacts.assert_final_phase(root, "three-region", "extension-pilot")
 
     def test_final_batch512_extension_full_accepts_single_batch(self):
         root = self.make_phase("extension-full", attempts=1000, blocks_override=10,

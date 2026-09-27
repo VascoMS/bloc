@@ -112,6 +112,9 @@ one point per sub-batch; planning prunes the pre-plan `N*BMax` bound to
 `N*alpha`. `limits.max_combine_workers` defaults to one only when omitted;
 explicit zero, negative, and over-bound values fail validation. Old v2 files
 without `limits` receive the compatibility defaults.
+`limits.max_decode_workers` follows the same omission-to-one compatibility
+rule and is bounded to `1..64`; configured and effective decode counts are
+retained in evaluator artifacts.
 
 The `mempool-http` provider uses a node-owned HTTP client with no retries.
 `mempool_timeout_ms` and `--mempool-timeout-ms` default to `2000`; zero in an
@@ -408,7 +411,12 @@ Protocol campaigns use the portable Bash entrypoints:
 ```sh
 bash scripts/run-acs-safety-campaign.sh
 bash scripts/run-merge-plan-campaign.sh --phase baseline --campaign-id <id>
+bash scripts/run-parallel-decode-campaign.sh --campaign-id <id>
 ```
 
-Both support `--validate-only`; generated evidence remains under ignored
-`results/` directories.
+All support `--validate-only`; the decode runner also supports resumable
+`--report-only` summaries. It retains a 30×12 local benchmark matrix and
+worker-one/worker-two persistent-smoke gate at BMax 512, with a 90-second
+startup harness and unchanged 12-second slot deadline. Generated evidence,
+including rejected/interrupted diagnostics, remains under ignored `results/`
+directories; a local candidate never authorizes AWS work.

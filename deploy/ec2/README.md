@@ -262,6 +262,14 @@ tests, campaign contracts, local n4/n7/n10 B=512 smokes, both Terraform
 validations, and a clean branch review. Image publication and live execution
 remain separate external mutations.
 
+Issue #35's bounded ciphertext-decode worker-two result is a retained local
+gate, not an EC2 result. It passed its 30×12 benchmark and control/candidate
+smokes with no failed decision gates, but allocated no AWS resources. Any EC2
+phase using `max_decode_workers=2` requires a separately authorized source,
+bundle/identity/evaluator provenance review and the normal image-publication,
+cost, lifecycle, and cleanup gates; the local 90-second startup harness does
+not alter this runbook's 12-second deadline.
+
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the
 modulo-three topology. The generic same-AZ runner remains available for

@@ -17,6 +17,9 @@ and [docs/VALIDATION.md](../../docs/VALIDATION.md).
 - The integrated path uses Opt-2 planning and exposes bounded sub-batch combine
   workers. It does not expose runtime switches for normal combine or `Opt-1`;
   use the inherited benchmark code for those planning-variant comparisons.
+- `DecodeBatchBounded` is the bounded concurrent decode API. `DecodeBatch`
+  remains the serial-compatible wrapper; a decode worker count of one preserves
+  its order and first-error behavior.
 - Cluster combination validates operator/share indices and uses deterministic
   bounded subset recovery. `bloc-node` supplies the shared per-sub-batch budget
   and records every cryptographic attempt.
@@ -55,6 +58,19 @@ The 12 leaves cover `(n,t)=(4,3),(7,5),(10,7)` and configured workers
 wall-clock time and allocations are measured. The ignored output supports
 local implementation comparison, not an AWS latency claim. The historical
 Issue #33 `GOMAXPROCS=2` ten-sample n4 means remain separately labeled.
+
+Run the separate local-only B=512 decode-worker campaign (or rebuild its
+retained summaries):
+
+```sh
+bash ../../bloc-node/scripts/run-parallel-decode-campaign.sh \
+  --campaign-id b512-workers-1-2-4-8-20260925 --resume --report-only
+```
+
+It compares decode workers `1/2/4/8` in 12 leaves with 30 observations each
+and an integrated worker-one control versus worker-two candidate smoke. The
+retained result is a local implementation/deployment-candidate gate only; it
+does not authorize AWS activity or establish an AWS or thesis-latency claim.
 
 You can also rerun the original benchmark script with:
 

@@ -757,3 +757,26 @@ Use this file for major architecture, protocol, and workflow decisions.
   `bte/btd-impl-main/be/combine_parallel.go`, `bloc-node/internal/app`,
   `scripts/lib/final-campaign-contract.sh`, `docs/VALIDATION.md`,
   `deploy/ec2/README.md`
+
+## 0032. Bound ciphertext decoding while preserving the serial contract
+
+- Date: 2026-09-25
+- Status: Accepted
+- Context: Issue #35 isolates ciphertext decoding after issue #33 identified a
+  decode-dominant B=512 phase. The serial API's canonical order and lowest-error
+  behavior are protocol-visible and cannot vary with scheduling.
+- Options considered: retain serial decode; parallelize without an explicit
+  limit; or use a bounded decode worker pool while retaining a worker-one path.
+- Decision: `DecodeBatch` remains the worker-one compatibility wrapper and
+  `DecodeBatchBounded` uses an explicit bounded count. `bloc-node` defaults an
+  omitted `max_decode_workers` to one, validates `1..64`, records configured
+  and effective counts, and fails a slot at the lowest malformed input index.
+- Rationale: Independent ciphertext parsing can use bounded local concurrency
+  without changing canonical `BatchID`, input ordering, or failure semantics.
+- Consequences: The retained local worker-two result is a deployment candidate
+  only after every decode, allocation, and integrated-smoke gate passes. It
+  does not authorize source freeze, image publication, or AWS execution; those
+  remain separately approved deployment actions.
+- Related files: `bte/btd-impl-main/be/cluster.go`,
+  `bte/btd-impl-main/be/decode_parallel.go`, `bloc-node/internal/app/node.go`,
+  `docs/modules/bte.md`, `docs/modules/bloc-node.md`, `docs/VALIDATION.md`

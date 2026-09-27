@@ -317,13 +317,16 @@ and canonical `MergedSetHash` are protocol outputs.
 The node passes selected canonical ciphertext bytes to:
 
 ```text
-DecodeBatch(encoded)
+DecodeBatchBounded(encoded, DecodeOptions{MaxWorkers: limits.max_decode_workers})
 ```
 
 Any selected structural, version, index, AEAD-shape, curve, or trailing
-byte error records `decode` failure for the whole slot. A zero-length selected
-batch completes successfully through the explicit empty-result path without a
-`BatchPlan` or decryption shares.
+byte error records `decode` failure for the whole slot. Omission defaults to one
+worker; an explicit count must be `1..64`. Parallel parsing still commits in
+canonical order and reports the lowest failing index, so it does not change the
+serial `BatchID` or failure contract. A zero-length selected batch completes
+successfully through the explicit empty-result path without a `BatchPlan` or
+decryption shares.
 
 Nonempty decoded batches call `PlanDecodedBatch`, which returns the immutable
 `BatchID` plus deterministic Opt-2 sub-batches.
@@ -531,6 +534,11 @@ the matching `deploy/*/README.md`.
 `combine_us` remains wall-clock time from threshold availability through the
 bounded combine return. It is neither divided by effective workers nor
 reported as aggregate CPU time.
+
+`ciphertext_decode_us` is likewise wall-clock elapsed time; evaluator manifests
+and run/node rows record both configured and effective decode-worker counts.
+The retained issue #35 local smoke uses a 90-second startup harness but keeps
+the 12-second slot deadline, so startup tolerance is not a deadline change.
 
 ## Paper Correspondence And Deviations
 

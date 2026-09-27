@@ -314,6 +314,50 @@ Run all cluster full-path benchmarks:
 GOCACHE=/private/tmp/bte-go-cache go test ./be -run '^$' -bench '^BenchmarkHybridFullPath' -benchtime=1x
 ```
 
+### Isolated B=512 bounded-decode campaign
+
+`BenchmarkDecodeBatchBoundedB512` exercises the bounded decode API across the
+same 12 `(n,t)` × `1/2/4/8` leaves. `DecodeBatch` remains the worker-one
+compatibility path; bounded decoding preserves canonical order and returns the
+lowest malformed index.
+
+The retained local campaign is reproducible from the repository root:
+
+```sh
+bash bloc-node/scripts/run-parallel-decode-campaign.sh \
+  --campaign-id b512-workers-1-2-4-8-20260925 --resume --report-only
+```
+
+Its benchmark stage uses `GOMAXPROCS=8`, `-count=30`, and `-timeout=90m`:
+
+```sh
+env GOMAXPROCS=8 go test ./be -run '^$' -bench '^BenchmarkDecodeBatchBoundedB512$' \
+  -benchtime=1x -count=30 -benchmem -timeout=90m
+```
+
+The retained source `d77c0c0458018bdb802299b95e3668c118067275` on
+Darwin/arm64 has 360 observations (30 per leaf). Per-committee Type-7 values
+from `decision.json` are ns/op; bytes and allocations are medians.
+
+| Committee | w1 p50 / p95 | w2 p50 / p95 | w1 → w2 B/op | w1 → w2 allocs/op |
+| --- | ---: | ---: | ---: | ---: |
+| n4/t3 | 622810916 / 630715412.35 | 314821917 / 338099981.40 | 31236800 → 31237184 | 231435 → 231437 |
+| n7/t5 | 613728479 / 635737552.30 | 310211771 / 314468585.05 | 31236800 → 31237088 | 231435 → 231436 |
+| n10/t7 | 607642958.50 / 620688254.50 | 303556979 / 306159359.75 | 31236800 → 31237088 | 231435 → 231436 |
+
+Worker two improved decode p50 in all committees; neither allocation median nor
+bytes/op grew more than the 10% gate. The integrated persistent-lanes smoke
+uses `GOMAXPROCS=2`, BMax/batch 512, two combine workers, one warmup, and three
+measured runs per committee. Its 90-second startup harness leaves the
+12-second slot deadline unchanged. Control → candidate p50 values in µs are
+`n4: total 3130894 → 2846593, decode 610100 → 324756`; `n7: 3333957 →
+3019469, 650033 → 334422`; and `n10: 4399221 → 4274209, 679430 → 444599`.
+Every total-slot regression gate therefore passed (at most 5% allowed), the
+candidate has no failed gates, and `decision.json` marks it a deployment
+candidate. This evidence remains local-only: it contains no AWS allocation,
+p99, or thesis-latency result. Earlier rejected and interrupted control smoke
+diagnostics are retained and checksummed rather than being treated as samples.
+
 ### Isolated B=512 bounded-combine benchmark
 
 `BenchmarkCombineSharesBoundedB512` has exactly 12 leaves: committees

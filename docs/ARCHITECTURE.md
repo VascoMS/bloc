@@ -195,6 +195,10 @@ only input order used to compute `BatchID` and original positions.
   cumulative per-sub-batch attempt budget. Combine concurrency is bounded by
   `min(configured workers, planned sub-batches, GOMAXPROCS)`; omission preserves
   the historical one-worker path.
+- **Bounded decode:** selected ciphertext decoding uses a separate bounded
+  worker count. One worker is serial-compatible; concurrent decode preserves
+  canonical input order and returns the lowest malformed input index, so it
+  cannot change `BatchID` or the fail-closed slot outcome.
 - **Deterministic parallel combine:** workers may complete sub-batches in any
   order, but plaintexts are committed by sub-batch/original position. The
   lowest failing sub-batch wins, and only its prefix of attempt statistics is

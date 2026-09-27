@@ -1,6 +1,6 @@
 # Status
 
-- Last reviewed: `2026-09-25`
+- Last reviewed: `2026-09-27`
 - Active milestone: `M5. Performance, Scaling, And Resource Evidence`
 - Latest completed milestone: `M4. Evaluation Readiness And Prototype Hardening`
 - Last known good source: `7d462dc58e6c6a2f763deeded120cd9891fecd63`
@@ -71,8 +71,20 @@ New [issue #35](https://github.com/VascoMS/bloc/issues/35) is the active
 parallel ciphertext-decode development campaign. It retains issue #33's
 decode-dominant B=512 phase attribution and issue #34's local-only
 combine-worker scaling as motivation while keeping all resulting evidence
-separately labeled. No bounded-decode implementation or local decode evidence
-has been accepted yet, and the campaign does not authorize AWS activity.
+separately labeled. Its bounded decode implementation now has accepted
+local-only B=512 evidence at
+`results/local/parallel-decode/b512-workers-1-2-4-8-20260925/`: 360 benchmark
+observations (30 for every n4/t3, n7/t5, n10/t7 × workers 1/2/4/8 leaf), with
+worker two improving decode p50 for all committees and staying inside each
+≤10% bytes/allocation gate. Worker-one control and worker-two candidate
+persistent-lanes smokes each retained three successful, consistent,
+deadline-met BMax-512 observations per committee; every candidate total-slot
+p50 met the ≤5% regression gate. `decision.json` records worker two as a local
+deployment candidate with no failed gates. The harness startup timeout is 90
+seconds while the slot deadline remains 12 seconds. Earlier rejected and
+interrupted control diagnostics remain checksummed but are not samples. This
+is neither AWS, p99, nor thesis-latency evidence: it allocated no AWS resources
+and does not authorize AWS activity.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -768,10 +780,10 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Start issue #35 Task 1 with the regression-first BTE bounded ciphertext
-   decode executor. Preserve worker-one compatibility and deterministic failure
-   semantics; do not claim implementation or local decode evidence, and do not
-   start AWS activity.
+1. Issue #35's local bounded-decode campaign is complete. Preserve its worker
+   one/two provenance, rejected/interrupted diagnostics, and local-only scope;
+   do not start AWS activity without separate authorization for a reviewed
+   source/bundle/image and EC2 procedure.
 2. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as
@@ -787,11 +799,10 @@ release-candidate configuration contract are defined in
    continuations, but keep the new worker-two B=512 rows separate. The n10/B=512
    cell is a negative performance boundary and does not qualify for a
    continuation.
-6. Issue #35 is the approved next development target: bounded ciphertext
-   decoding. Retain issue #33's phase breakdown and issue #34's local
-   combine-worker curve as motivation only; neither becomes decode, AWS, p99,
-   or thesis-latency evidence, and no 1,000-observation continuation is in
-   scope.
+6. Any issue #35 deployment follow-up needs separate authorization and must
+   retain issue #33's phase breakdown, issue #34's combine-worker curve, and
+   the new decode campaign as distinct evidence. None authorizes p99 or a
+   1,000-observation continuation.
 7. Leave issue #15 open and paused for resource collection. Do not admit its
    resource-phase rows, rejected attempts, or any older source/image results
    into issue #30's p99 distributions.

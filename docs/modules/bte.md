@@ -167,10 +167,13 @@ negotiation.
 
 ## Decoding, Identity, And Ownership
 
-`DecodeBatch` rejects `len(encoded) > BMax` before parsing
-any item. It decodes sequentially and returns the first indexed error. Empty
-input decodes successfully, allowing `bloc-node` to take its explicit empty-set
-completion path; planning an empty decoded batch remains an error.
+`DecodeBatch` is the serial-compatible wrapper around
+`DecodeBatchBounded(encoded, DecodeOptions{MaxWorkers: 1})`. The bounded API
+rejects `len(encoded) > BMax` before parsing any item, caps concurrent parsing,
+commits successful values in canonical input order, and reports the lowest
+malformed index independent of worker completion order. Empty input decodes
+successfully, allowing `bloc-node` to take its explicit empty-set completion
+path; planning an empty decoded batch remains an error.
 
 Validation covers:
 
@@ -377,6 +380,14 @@ cover the hybrid full path and planning attribution.
 
 Run `go test ./...` from `bte/btd-impl-main`. Benchmark and fuzz commands remain
 in [TESTING.md](../../bte/btd-impl-main/TESTING.md).
+
+The retained issue #35 B=512 decode-worker campaign has 30 observations at each
+of the 12 `(n,t)=(4,3)/(7,5)/(10,7)` × workers `1/2/4/8` leaves. Its worker-two
+candidate passed every decode-p50, ≤10% bytes/allocation, and ≤5% integrated
+total-slot-p50 gate against worker one. The 90-second smoke startup harness
+does not relax the 12-second slot deadline; rejected/interrupted diagnostics
+remain retained but excluded. This is local-only evidence, not AWS or p99
+evidence; exact summaries are owned by [TESTING.md](../../bte/btd-impl-main/TESTING.md).
 
 ## Known Limitations
 

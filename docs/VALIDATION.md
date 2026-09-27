@@ -192,6 +192,23 @@ and source/host metadata are in
 implementation-comparison evidence only. It neither changes the historical
 `GOMAXPROCS=2` means nor supports an AWS, deployment, or thesis-latency claim.
 
+Issue #35 separately retains local B=512 bounded-decode evidence at
+`results/local/parallel-decode/b512-workers-1-2-4-8-20260925/`. The exact
+`BenchmarkDecodeBatchBoundedB512` matrix contains 360 observations (30 for
+each n4/t3, n7/t5, and n10/t7 × workers 1/2/4/8 leaf). Worker two improved
+decode p50 at all committees, and its median bytes/op and allocations/op stayed
+within the per-committee 10% gate. The persistent-lanes control (decode worker
+one) and candidate (two) smokes each retained three successful, consistent,
+deadline-met BMax-512 measurements per committee with two combine workers;
+candidate total-slot p50 met the ≤5% regression gate in every committee. The
+90-second harness startup timeout leaves the 12-second slot deadline unchanged.
+`decision.json` therefore names worker two a local deployment candidate with no
+failed gates. Rejected/interrupted control diagnostics remain checksummed and
+excluded. This result has no AWS allocation or authorization, is not p99
+eligible, and is not AWS/deployment/thesis-latency evidence. Rebuild only its
+reports with `bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id
+b512-workers-1-2-4-8-20260925 --resume --report-only`.
+
 These timings do not support an AWS latency claim. The pre-publication gate
 passes the complete normal suites, complete BTE race suite, repeated focused
 parallel-combine race tests, campaign contracts, Terraform validation, branch

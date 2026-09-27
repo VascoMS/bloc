@@ -13,6 +13,21 @@ Use [STATUS.md](STATUS.md) for current blockers, evidence, and next actions.
 
 ## Entries
 
+- 2026-09-25 | `M5` | issue #35 bounded ciphertext decode | Added bounded
+  ciphertext decoding with serial-compatible worker-one defaults, provenance in
+  configuration/evaluator/campaign artifacts, a resumable local campaign runner,
+  and canonical evidence ownership. | measure the approved local worker-two
+  candidate without changing BTE identities, slot-failure semantics, deployment
+  images, or AWS state | BTE decode implementation/tests/benchmark,
+  `bloc-node` configuration/evaluator paths, campaign runner/contracts, and
+  canonical BTE/node/validation/deployment/status documentation | retained
+  B=512 campaign has 360 benchmark observations plus complete worker-one control
+  and worker-two candidate smokes; worker two passed all decode, ≤10%
+  bytes/allocation, and ≤5% total-slot gates with no failed decision gates;
+  checksums and runner contracts pass; no AWS resources were allocated | obtain
+  separate authorization before any source freeze, image publication, or EC2
+  phase; do not treat this local evidence as p99 or AWS latency evidence |
+
 - 2026-09-21 | `M5` | issue #34 B=512 local combine-worker scaling | Expanded the isolated bounded-combine benchmark to the exact n4/t3, n7/t5, and n10/t7 × workers 1/2/4/8 matrix, kept all fixture work outside timing, asserted 46 planned sub-batches plus deterministic combine results/statistics, and emitted configured/effective-worker and sub-batch metrics. | collect reproducible local scaling evidence without changing deployed worker-two behavior or making an AWS claim | `bte/btd-impl-main/be/combine_benchmark_test.go`, BTE benchmark/validation documentation, and ignored `results/local/combine-worker-scaling-b512/` evidence | focused matrix contract failed first at the legacy three n4-only leaves and passed after expansion; complete BTE suite, GOMAXPROCS=8 focused parallel-combine race tests (10 repetitions), 12-cell smoke, and retained 30-sample-per-cell run passed; retained Type-7 p50 speedup was `1.967x`--`1.991x` at two workers, `3.352x`--`3.548x` at four, and `6.481x`--`6.875x` at eight | keep the historical GOMAXPROCS=2 means separate and use this local evidence only for implementation comparison |
 
 - 2026-09-20 | `M5` | issue #33 worker-two BMax-512 AWS pilots | Ran the authorized independent n4/n7/n10 three-region 30-observation pilots from frozen source `7d462dc58e6c6a2f763deeded120cd9891fecd63`, retained and checksummed complete evidence, and destroyed each deployment before starting the next. | evaluate bounded parallel combine across every missing B=512 committee without rerunning accepted BMax-128 cells or suppressing later committees after one boundary | ignored provider-cache-free `results/ec2/bloc-ec2-i33-tr-n4-b512-p1/`, `n7`, and `n10` evidence plus canonical validation/status/changelog and issue #33 | n4/n7/n10 retained 29/29/16 qualifying measurements of 30, with 1/1/14 timeouts and full cross-node consistency; Type-7 total p50s were `9707.420/9367.011/9984.553 ms` and combine p50s `6520.757/6471.354/6492.668 ms`; all lifecycle/jobs, independent validators, 39/42/45-resource destroys, fresh regional/IAM absence audits, empty states, and 231/337/420 checksum entries pass; n10 is negative performance evidence and p99 is ineligible | analyze the phase breakdown and make an explicit architecture/instance decision before any 1,000-observation continuation |

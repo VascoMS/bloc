@@ -293,10 +293,13 @@ The next `2/2` attempt created the C8i topology but failed before measurement
 because the `bloc-node` materializer still required `t3.small` operators.
 All 39 Terraform resources were destroyed and cleanup verified. The
 materializer now accepts the exact n4/BMax-512 C8i pilot shape; both bundles
-passed offline materialization against the saved live inventory. Freeze the
-corrected source, image, and matched bundles again and repeat cost/capacity
-checks before retrying `2/2`; launch `4/4` only after a valid first arm and
-verified cleanup.
+passed offline materialization against the saved live inventory. The next
+`2/2` retry reached healthy services but the evaluator rejected an unsupported
+`--max-decode-workers` runner argument before measurement. Its 39 resources
+were destroyed and cleanup verified. The runner now relies on worker
+provenance in `remote-eval.json`. Freeze the corrected source, image, and
+matched bundles again and repeat cost/capacity checks before retrying `2/2`;
+launch `4/4` only after a valid first arm and verified cleanup.
 
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the

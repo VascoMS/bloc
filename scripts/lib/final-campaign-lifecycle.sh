@@ -401,7 +401,6 @@ final_execute_measurement() {
         --first-slot "$next_slot" --batch-size "$batch" --warmups "$warmups"
         --repetitions "$repetitions_per_block" --repetition-blocks 1 --measurement-block "$((block+1))"
         --planned-scenario-runs "$FINAL_REPETITIONS" --seed "$FINAL_SEED"
-        --max-decode-workers "${FINAL_MAX_DECODE_WORKERS:-1}"
         --tx-source mock-encrypted-corpus --mempool-url http://mempool-il:8080 --final-campaign
         --deadline "$FINAL_DEADLINE" --timeout "$FINAL_DEADLINE"
         --out-dir "results/$FINAL_EXPERIMENT_ID/block-$((block+1))/batch-$batch"

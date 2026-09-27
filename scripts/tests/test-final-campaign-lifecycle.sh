@@ -497,10 +497,10 @@ readiness_slots="$(sed -n "s/.*--first-slot \([0-9][0-9]*\).*/\1/p" "$measuremen
 FINAL_MAX_DECODE_WORKERS=2
 : >"$measurement_commands"
 final_execute_measurement "$measurement_slots_root"
-grep -Fq -- '--max-decode-workers 2' "$measurement_commands" || {
-  echo "measurement did not pass the validated decode-worker count to the evaluator" >&2
+if grep -Fq -- '--max-decode-workers' "$measurement_commands"; then
+  echo "measurement passed a node-configuration flag unsupported by eval-remote" >&2
   exit 1
-}
+fi
 FINAL_MAX_DECODE_WORKERS=1
 
 FINAL_BLOCKS=10 FINAL_REPETITIONS=1000 FINAL_WARMUPS=10

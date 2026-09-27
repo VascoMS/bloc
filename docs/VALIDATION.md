@@ -256,9 +256,15 @@ all 39 Terraform resources were destroyed and authenticated cleanup passed.
 The focused correction restricts C8i admission to the exact three-region
 n4/BMax-512 2/2 or 4/4 bundle shape. Both bundles materialized offline against
 the saved live C8i inventory, and the full normal `bloc-node` suite passed.
-Freeze a new source, image, and matched bundles and repeat capacity, cost, and
-exact contract preflight before a live retry. The full `bloc-node` race suite
-remains waived, not passed.
+The corrected `2/2` retry (`bloc-ec2-i36-tr-n4-b512-w2-p3`) reached healthy
+services but failed before its first measured slot: the runner supplied
+`--max-decode-workers` to `eval-remote`, which does not accept that flag.
+The evaluator reads the worker count from the validated remote configuration;
+the unsupported argument was removed and the focused lifecycle and runner
+tests passed. This phase is invalid with no measured slots. Terraform destroyed
+all 39 resources and authenticated cleanup passed. Freeze a new source, image,
+and matched bundles and repeat capacity, cost, and exact contract preflight
+before a live retry. The full `bloc-node` race suite remains waived, not passed.
 
 The deployable issue #33 contract is frozen at source
 `7d462dc58e6c6a2f763deeded120cd9891fecd63`, BLOC image

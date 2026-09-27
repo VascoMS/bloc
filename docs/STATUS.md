@@ -106,9 +106,15 @@ artifact is invalid and contains no measured slots; all 39 Terraform
 resources were destroyed and authenticated cleanup passed. The materializer
 now admits C8i only for the exact three-region n4/BMax-512 matched-worker
 pilot; focused and full normal `bloc-node` tests passed, and both 2/2 and 4/4
-bundles materialized offline against the saved C8i inventory. A new clean
-source/image/bundle freeze is required before retry. The `4/4` AWS arm has
-not launched. No new AWS latency result was accepted.
+bundles materialized offline against the saved C8i inventory. The subsequent
+`2/2` attempt `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p3/` reached healthy
+services but failed immediately at measurement because the runner passed an
+unsupported decode-worker flag to `eval-remote`; it has no measured slots and
+is invalid. Its 39 Terraform resources were destroyed and authenticated
+cleanup passed. The runner now takes decode-worker provenance from the
+validated remote configuration. A new clean source/image/bundle freeze is
+required before retry. The `4/4` AWS arm has not launched. No new AWS latency
+result was accepted.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -810,7 +816,9 @@ release-candidate configuration contract are defined in
    combine/decode workers `2/2` and `4/4` was resumed by the user. The
    account is `PAID`/`ACTIVE`; the first resumed `2/2` attempt reached C8i
    topology apply but failed during materialization, with verified cleanup.
-   Freeze the corrected source, image, and matched bundles, then repeat
+   The next `2/2` attempt reached healthy services but its evaluator rejected
+   an unsupported runner flag; teardown and authenticated cleanup passed.
+   Freeze the corrected runner source, image, and matched bundles, then repeat
    capacity, cost, and contract checks before retrying `2/2`. Start `4/4`
    only after the retried arm's evidence and cleanup pass.
    A focused local 4/4 integrated smoke passed three of three consistent,

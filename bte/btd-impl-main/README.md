@@ -64,12 +64,15 @@ retained summaries):
 
 ```sh
 bash ../../bloc-node/scripts/run-parallel-decode-campaign.sh \
-  --campaign-id b512-workers-1-2-4-8-20260925 --resume --report-only
+  --campaign-id b512-workers-1-2-4-8-20260927 --resume --report-only
 ```
 
 It compares decode workers `1/2/4/8` in 12 leaves with 30 observations each
 and an integrated worker-one control versus worker-two candidate smoke. The
-retained result is a local implementation/deployment-candidate gate only; it
+retained result is an immutable local implementation/deployment-candidate gate:
+its contract binds the clean source, platform, matrix, seed, 90-second harness,
+and unchanged 12-second deadline; report-only requires the frozen contract,
+accepted-input hashes, and exit-zero stage receipts. It
 does not authorize AWS activity or establish an AWS or thesis-latency claim.
 
 You can also rerun the original benchmark script with:

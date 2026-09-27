@@ -415,8 +415,10 @@ bash scripts/run-parallel-decode-campaign.sh --campaign-id <id>
 ```
 
 All support `--validate-only`; the decode runner also supports resumable
-`--report-only` summaries. It retains a 30×12 local benchmark matrix and
+`--report-only` summaries only from its immutable clean-source contract. It retains a 30×12 local benchmark matrix and
 worker-one/worker-two persistent-smoke gate at BMax 512, with a 90-second
 startup harness and unchanged 12-second slot deadline. Generated evidence,
 including rejected/interrupted diagnostics, remains under ignored `results/`
-directories; a local candidate never authorizes AWS work.
+directories; accepted benchmark/smoke stages require exit-zero receipts and
+complete raw evaluator evidence, while incomplete attempts are retained as
+diagnostics. A local candidate never authorizes AWS work.

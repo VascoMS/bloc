@@ -777,6 +777,11 @@ Use this file for major architecture, protocol, and workflow decisions.
   only after every decode, allocation, and integrated-smoke gate passes. It
   does not authorize source freeze, image publication, or AWS execution; those
   remain separately approved deployment actions.
+- Evidence hardening (2026-09-27): a campaign contract now freezes clean source,
+  platform, exact matrix, seed, modes, 90-second harness, and 12-second
+  deadline before execution. Only complete exit-zero attempts are promoted;
+  accepted raw inputs are hashed, and report-only validates both those hashes
+  and earlier final checksums. This rejects the pre-hardening 20260925 artifact.
 - Related files: `bte/btd-impl-main/be/cluster.go`,
   `bte/btd-impl-main/be/decode_parallel.go`, `bloc-node/internal/app/node.go`,
   `docs/modules/bte.md`, `docs/modules/bloc-node.md`, `docs/VALIDATION.md`

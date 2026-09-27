@@ -73,7 +73,8 @@ decode-dominant B=512 phase attribution and issue #34's local-only
 combine-worker scaling as motivation while keeping all resulting evidence
 separately labeled. Its bounded decode implementation now has accepted
 local-only B=512 evidence at
-`results/local/parallel-decode/b512-workers-1-2-4-8-20260925/`: 360 benchmark
+`results/local/parallel-decode/b512-workers-1-2-4-8-20260927/`, bound to clean
+source `b8d37043fd961f02771032da03457cfe823a5dcf`: 360 benchmark
 observations (30 for every n4/t3, n7/t5, n10/t7 × workers 1/2/4/8 leaf), with
 worker two improving decode p50 for all committees and staying inside each
 ≤10% bytes/allocation gate. Worker-one control and worker-two candidate
@@ -81,8 +82,10 @@ persistent-lanes smokes each retained three successful, consistent,
 deadline-met BMax-512 observations per committee; every candidate total-slot
 p50 met the ≤5% regression gate. `decision.json` records worker two as a local
 deployment candidate with no failed gates. The harness startup timeout is 90
-seconds while the slot deadline remains 12 seconds. Earlier rejected and
-interrupted control diagnostics remain checksummed but are not samples. This
+seconds while the slot deadline remains 12 seconds. Contract, accepted-input,
+and final checksums were verified before report regeneration. The pre-hardening
+20260925 campaign is rejected diagnostic-only evidence; the retained nonzero
+sandbox EPERM control attempt is also excluded. This
 is neither AWS, p99, nor thesis-latency evidence: it allocated no AWS resources
 and does not authorize AWS activity.
 The source-led protocol review and current module boundaries are documented in

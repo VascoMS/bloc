@@ -537,8 +537,11 @@ reported as aggregate CPU time.
 
 `ciphertext_decode_us` is likewise wall-clock elapsed time; evaluator manifests
 and run/node rows record both configured and effective decode-worker counts.
-The retained issue #35 local smoke uses a 90-second startup harness but keeps
-the 12-second slot deadline, so startup tolerance is not a deadline change.
+The retained immutable issue #35 local smoke uses a 90-second startup harness
+but keeps the 12-second slot deadline, so startup tolerance is not a deadline
+change. Accepted worker-one/two artifacts also require an exit-zero receipt,
+complete evaluator raw files, and matching configured/effective worker
+provenance; interrupted attempts remain diagnostic-only.
 
 ## Paper Correspondence And Deviations
 

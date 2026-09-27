@@ -325,7 +325,7 @@ The retained local campaign is reproducible from the repository root:
 
 ```sh
 bash bloc-node/scripts/run-parallel-decode-campaign.sh \
-  --campaign-id b512-workers-1-2-4-8-20260925 --resume --report-only
+  --campaign-id b512-workers-1-2-4-8-20260927 --resume --report-only
 ```
 
 Its benchmark stage uses `GOMAXPROCS=8`, `-count=30`, and `-timeout=90m`:
@@ -335,28 +335,30 @@ env GOMAXPROCS=8 go test ./be -run '^$' -bench '^BenchmarkDecodeBatchBoundedB512
   -benchtime=1x -count=30 -benchmem -timeout=90m
 ```
 
-The retained source `d77c0c0458018bdb802299b95e3668c118067275` on
+The immutable retained source `b8d37043fd961f02771032da03457cfe823a5dcf` on
 Darwin/arm64 has 360 observations (30 per leaf). Per-committee Type-7 values
 from `decision.json` are ns/op; bytes and allocations are medians.
 
 | Committee | w1 p50 / p95 | w2 p50 / p95 | w1 → w2 B/op | w1 → w2 allocs/op |
 | --- | ---: | ---: | ---: | ---: |
-| n4/t3 | 622810916 / 630715412.35 | 314821917 / 338099981.40 | 31236800 → 31237184 | 231435 → 231437 |
-| n7/t5 | 613728479 / 635737552.30 | 310211771 / 314468585.05 | 31236800 → 31237088 | 231435 → 231436 |
-| n10/t7 | 607642958.50 / 620688254.50 | 303556979 / 306159359.75 | 31236800 → 31237088 | 231435 → 231436 |
+| n4/t3 | 566021041.50 / 570333521.20 | 293703896 / 297703685.35 | 31236800 → 31237184 | 231435 → 231437 |
+| n7/t5 | 571413729.50 / 575491235.05 | 300778646 / 301045584.90 | 31236800 → 31237184 | 231435 → 231437 |
+| n10/t7 | 583675666.50 / 588906701.90 | 301150312.50 / 301520397.40 | 31236800 → 31237072 | 231435 → 231436 |
 
 Worker two improved decode p50 in all committees; neither allocation median nor
 bytes/op grew more than the 10% gate. The integrated persistent-lanes smoke
 uses `GOMAXPROCS=2`, BMax/batch 512, two combine workers, one warmup, and three
 measured runs per committee. Its 90-second startup harness leaves the
 12-second slot deadline unchanged. Control → candidate p50 values in µs are
-`n4: total 3130894 → 2846593, decode 610100 → 324756`; `n7: 3333957 →
-3019469, 650033 → 334422`; and `n10: 4399221 → 4274209, 679430 → 444599`.
+`n4: total 3120167 → 2872468, decode 609733 → 327090`; `n7: 3320536 →
+3037232, 651215 → 337431`; and `n10: 4339384 → 4189891, 680268 → 438417`.
 Every total-slot regression gate therefore passed (at most 5% allowed), the
 candidate has no failed gates, and `decision.json` marks it a deployment
 candidate. This evidence remains local-only: it contains no AWS allocation,
 p99, or thesis-latency result. Earlier rejected and interrupted control smoke
 diagnostics are retained and checksummed rather than being treated as samples.
+The pre-hardening `20260925` directory is rejected diagnostic evidence; the
+nonzero sandbox EPERM control attempt is retained under `attempts/` and excluded.
 
 ### Isolated B=512 bounded-combine benchmark
 

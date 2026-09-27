@@ -192,8 +192,9 @@ and source/host metadata are in
 implementation-comparison evidence only. It neither changes the historical
 `GOMAXPROCS=2` means nor supports an AWS, deployment, or thesis-latency claim.
 
-Issue #35 separately retains local B=512 bounded-decode evidence at
-`results/local/parallel-decode/b512-workers-1-2-4-8-20260925/`. The exact
+Issue #35 separately retains immutable local B=512 bounded-decode evidence at
+`results/local/parallel-decode/b512-workers-1-2-4-8-20260927/`, bound to clean
+source `b8d37043fd961f02771032da03457cfe823a5dcf`. The exact
 `BenchmarkDecodeBatchBoundedB512` matrix contains 360 observations (30 for
 each n4/t3, n7/t5, and n10/t7 × workers 1/2/4/8 leaf). Worker two improved
 decode p50 at all committees, and its median bytes/op and allocations/op stayed
@@ -203,11 +204,13 @@ deadline-met BMax-512 measurements per committee with two combine workers;
 candidate total-slot p50 met the ≤5% regression gate in every committee. The
 90-second harness startup timeout leaves the 12-second slot deadline unchanged.
 `decision.json` therefore names worker two a local deployment candidate with no
-failed gates. Rejected/interrupted control diagnostics remain checksummed and
-excluded. This result has no AWS allocation or authorization, is not p99
+failed gates. Its contract freezes source/platform/matrix/seed/modes and the
+90-second harness/12-second deadline; accepted inputs hash the full raw set and
+accepted stages require exit-zero receipts. The pre-hardening `20260925` run
+and nonzero sandbox EPERM control attempt are excluded diagnostics. This result has no AWS allocation or authorization, is not p99
 eligible, and is not AWS/deployment/thesis-latency evidence. Rebuild only its
 reports with `bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id
-b512-workers-1-2-4-8-20260925 --resume --report-only`.
+b512-workers-1-2-4-8-20260927 --resume --report-only` from the frozen source.
 
 These timings do not support an AWS latency claim. The pre-publication gate
 passes the complete normal suites, complete BTE race suite, repeated focused

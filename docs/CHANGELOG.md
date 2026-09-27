@@ -13,6 +13,15 @@ Use [STATUS.md](STATUS.md) for current blockers, evidence, and next actions.
 
 ## Entries
 
+- 2026-09-27 | `M5` | issue #35 decode evidence hardening | bound retained
+  local decode evidence to an immutable campaign contract, exit receipts, full
+  evaluator artifacts, accepted-input hashes, and report-only checksum checks |
+  prevent stale/mixed resume attestation | decode campaign runner/tests and
+  canonical docs | fresh `b512-workers-1-2-4-8-20260927` source
+  `b8d37043fd961f02771032da03457cfe823a5dcf` retained 360 benchmark samples,
+  complete control/candidate smokes, and candidate=true/no failed gates; no AWS |
+  seek separate authorization before any deployment action |
+
 - 2026-09-25 | `M5` | issue #35 bounded ciphertext decode | Added bounded
   ciphertext decoding with serial-compatible worker-one defaults, provenance in
   configuration/evaluator/campaign artifacts, a resumable local campaign runner,

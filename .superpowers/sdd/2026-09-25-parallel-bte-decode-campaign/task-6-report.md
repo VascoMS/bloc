@@ -2,9 +2,13 @@
 
 ## Scope and retained evidence
 
+The original section below is superseded and must not be read as accepted
+evidence; the review-fix round is the authoritative result for this task.
+
 Implemented the approved local-only campaign runner and its runner contract.
-The retained campaign is
-`results/local/parallel-decode/b512-workers-1-2-4-8-20260925/`; it contains a
+The initial `20260925` campaign is now rejected pre-hardening diagnostic-only
+evidence; the accepted immutable campaign is `20260927` (review-fix details
+below). The initial run contained a
 30-sample matrix across n4/t3, n7/t5, n10/t7 and workers 1/2/4/8 (360 benchmark
 observations), control/candidate smoke artifacts, `decision.json`,
 `decode-scaling.csv`, and `checksums.sha256`.
@@ -42,8 +46,8 @@ Run after the documentation update:
 
 ```sh
 bash bloc-node/scripts/run-parallel-decode-campaign.sh \
-  --campaign-id b512-workers-1-2-4-8-20260925 --resume --report-only
-(cd results/local/parallel-decode/b512-workers-1-2-4-8-20260925 && shasum -a 256 -c checksums.sha256)
+  --campaign-id b512-workers-1-2-4-8-20260927 --resume --report-only
+(cd results/local/parallel-decode/b512-workers-1-2-4-8-20260927 && shasum -a 256 -c checksums.sha256)
 bash scripts/test-campaign-runners.sh
 rg -n 'max_decode_workers|DecodeBatchBounded|parallel decode' README.md docs bloc-node/README.md bte/btd-impl-main/README.md bte/btd-impl-main/TESTING.md deploy/ec2/README.md
 git diff --check
@@ -52,3 +56,23 @@ git diff --check
 `docs/STATUS.md` was reviewed and updated: issue #35 local evidence is now
 accepted, its stale immediate action was replaced, and AWS authorization remains
 separate.
+
+## Review-fix round (2026-09-27)
+
+The prior 20260925 result is rejected pre-hardening diagnostic evidence. The
+sole accepted artifact is `results/local/parallel-decode/b512-workers-1-2-4-8-20260927/`,
+bound to clean source `b8d37043fd961f02771032da03457cfe823a5dcf` by
+`campaign-contract.json`. Its accepted-input hashes, three exit-zero receipts,
+and final checksums were verified before frozen-source report-only regeneration.
+
+The 360 samples gave w1/w2 decode p50 and control/candidate total-slot p50
+tuples: n4 `(566021041.5,293703896,3120167,2872468)`, n7
+`(571413729.5,300778646,3320536,3037232)`, n10
+`(583675666.5,301150312.5,4339384,4189891)`. Decision: candidate true, no
+failed gates. The 90-second harness leaves the 12-second deadline unchanged.
+
+RED/green runner evidence covered contract-less/stale report-only, changed
+source/settings/provenance, raw/final checksum drift, receipts, incomplete
+smoke evidence, and retry retention. Runner fix commit: `b8d3704`. The
+nonzero sandbox EPERM control attempt remains retained under `attempts/` and is
+excluded. No AWS, push, merge, or image build occurred.

@@ -1,5 +1,16 @@
 # Architecture
 
+## Retained local decode evidence
+
+Issue #35's local B=512 decode campaign is outside the protocol path but binds
+its performance artifact to a clean source contract. The contract fixes the
+matrix, seed, persistent-lanes mode, worker schedule, platform, 90-second
+evaluator harness, and unchanged 12-second slot deadline. Only exit-zero,
+strictly complete benchmark and evaluator attempts are promoted to accepted
+inputs; their hashes and final checksums are checked before report-only output
+is rebuilt. This is evidence provenance, not an AWS authorization or a protocol
+timing change.
+
 ## Purpose
 
 BLOC is a thesis prototype for agreeing on encrypted transaction placeholders

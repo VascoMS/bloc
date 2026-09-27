@@ -381,12 +381,15 @@ cover the hybrid full path and planning attribution.
 Run `go test ./...` from `bte/btd-impl-main`. Benchmark and fuzz commands remain
 in [TESTING.md](../../bte/btd-impl-main/TESTING.md).
 
-The retained issue #35 B=512 decode-worker campaign has 30 observations at each
+The immutable issue #35 B=512 decode-worker campaign
+`b512-workers-1-2-4-8-20260927` has 30 observations at each
 of the 12 `(n,t)=(4,3)/(7,5)/(10,7)` × workers `1/2/4/8` leaves. Its worker-two
 candidate passed every decode-p50, ≤10% bytes/allocation, and ≤5% integrated
-total-slot-p50 gate against worker one. The 90-second smoke startup harness
-does not relax the 12-second slot deadline; rejected/interrupted diagnostics
-remain retained but excluded. This is local-only evidence, not AWS or p99
+total-slot-p50 gate against worker one. Its contract binds clean source
+`b8d37043fd961f02771032da03457cfe823a5dcf`, matrix, seed, platform, 90-second
+smoke harness, and 12-second deadline; accepted inputs and stage receipts are
+hashed. The pre-hardening `20260925` run and nonzero sandbox EPERM control
+attempt are diagnostics, not evidence. This is local-only evidence, not AWS or p99
 evidence; exact summaries are owned by [TESTING.md](../../bte/btd-impl-main/TESTING.md).
 
 ## Known Limitations

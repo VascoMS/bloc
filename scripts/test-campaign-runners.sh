@@ -120,11 +120,12 @@ write_parallel_decode_smoke() {
 import csv, json, os
 from pathlib import Path
 root=Path(os.environ["ROOT"]); rows=list(csv.DictReader((root/"run_measurements.csv").open()))
+node_keys=["scenario_id","phase","iteration","order_index","measurement_block","block_iteration","schedule_seed","planned_scenario_runs","stream_mode","max_combine_workers","max_decode_workers","effective_combine_workers","effective_decode_workers","success","consistent","outcome","deadline_met","timed_out"]
 with (root/"node_measurements.csv").open("w",newline="") as f:
- w=csv.DictWriter(f,fieldnames=["run_id","node_id"]); w.writeheader()
+ w=csv.DictWriter(f,fieldnames=["run_id","node_id",*node_keys,"metrics_finalized"]); w.writeheader()
  for r in rows:
   d=root/"runs"/r["run_id"]; d.mkdir(parents=True,exist_ok=True)
-  for i in range(int(r["nodes"])): w.writerow({"run_id":r["run_id"],"node_id":i}); (d/("node-%d-result.json"%i)).write_text("{}")
+  for i in range(int(r["nodes"])): w.writerow({"run_id":r["run_id"],"node_id":i,**{k:r[k] for k in node_keys},"metrics_finalized":"true"})
 (root/"cluster_measurements.csv").write_text("nodes,threshold,success\n4,3,true\n7,5,true\n10,7,true\n")
 with (root/"runs.jsonl").open("w") as f:
  for r in rows:
@@ -133,7 +134,11 @@ with (root/"runs.jsonl").open("w") as f:
    result={"node_id":i,"ciphertexts":512,"plaintexts_hex":["00"]*512}
    (root/"runs"/r["run_id"]/("node-%d-result.json"%i)).write_text(json.dumps(result))
    results.append(result)
-  f.write(json.dumps({"run_id":r["run_id"],"nodes":int(r["nodes"]),"results":results})+"\n")
+  record={"run_id":r["run_id"],"results":results}
+  for k in ("scenario_id","phase","network","stream_mode","outcome"): record[k]=r[k]
+  for k in ("iteration","order_index","block_iteration","schedule_seed","planned_scenario_runs","nodes","threshold","batch_size","bmax","max_combine_workers","max_decode_workers"): record[k]=int(r[k])
+  for k in ("success","consistent","deadline_met","timed_out"): record[k]=r[k]=="true"
+  f.write(json.dumps(record)+"\n")
 PY
   printf '%s\n' 'scenario evidence' >"$root/scenario_summary.csv"
   printf '%s\n' '{"scenario":"evidence"}' >"$root/scenario_summary.json"
@@ -252,6 +257,10 @@ for p in sorted(root.rglob("*")):
 PY
 }
 
+rm "$parallel_decode_root/checksums.sha256"
+assert_parallel_decode_report_rejected "a missing final checksum manifest"
+refresh_parallel_decode_hashes no
+
 # Resume/report-only must reject a retained result whose immutable source and
 # each fixed execution setting do not match the checkout contract.
 for contract_mutation in source_sha seed deadline stream_mode execution_mode; do
@@ -293,6 +302,34 @@ assert_parallel_decode_report_rejected "final checksum drift"
 # have been recomputed around the damaged retained inputs.
 write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
 write_parallel_decode_receipt "$parallel_decode_root/accepted/smoke/candidate.receipt.json" candidate
+python3 - "$parallel_decode_root/accepted/smoke/candidate/runs.jsonl" <<'PY'
+import json, sys
+p=sys.argv[1]; lines=open(p).read().splitlines(); x=json.loads(lines[0]); x["success"]=False; lines[0]=json.dumps(x); open(p,"w").write("\n".join(lines)+"\n")
+PY
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "failed JSONL run evidence"
+
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+python3 - "$parallel_decode_root/accepted/smoke/candidate/runs.jsonl" <<'PY'
+import json, sys
+p=sys.argv[1]; lines=open(p).read().splitlines(); x=json.loads(lines[0]); x["max_decode_workers"]=1; lines[0]=json.dumps(x); open(p,"w").write("\n".join(lines)+"\n")
+PY
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "mismatched JSONL worker provenance"
+
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
+python3 - "$parallel_decode_root/accepted/smoke/candidate/node_measurements.csv" <<'PY'
+import csv, sys
+p=sys.argv[1]
+with open(p,newline="") as f: rows=list(csv.DictReader(f)); fields=list(rows[0])
+rows[0]["success"]="false"
+with open(p,"w",newline="") as f:
+ w=csv.DictWriter(f,fieldnames=fields); w.writeheader(); w.writerows(rows)
+PY
+refresh_parallel_decode_hashes yes
+assert_parallel_decode_report_rejected "failed node CSV evidence"
+
+write_parallel_decode_smoke "$parallel_decode_root/accepted/smoke/candidate" 2 parallel-decode-candidate 1m30s
 printf '{}\n' >"$parallel_decode_root/accepted/smoke/candidate/runs/measured-r001-n4-b512-libp2p/node-0-result.json"
 refresh_parallel_decode_hashes yes
 assert_parallel_decode_report_rejected "corrupted nested node result evidence"

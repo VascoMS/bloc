@@ -266,12 +266,20 @@ for row in rows:
     matching = [item for item in node_rows if item.get("run_id") == run_id]
     if len(matching) != nodes or {item.get("node_id") for item in matching} != {str(i) for i in range(nodes)}:
         raise SystemExit(1)
+    node_fields = ("scenario_id", "phase", "iteration", "order_index", "measurement_block", "block_iteration", "schedule_seed", "planned_scenario_runs", "stream_mode", "max_combine_workers", "max_decode_workers", "effective_combine_workers", "effective_decode_workers", "success", "consistent", "outcome", "deadline_met", "timed_out")
+    if any(item.get("metrics_finalized") != "true" or any(item.get(key) != row.get(key) for key in node_fields) for item in matching):
+        raise SystemExit(1)
     run_dir = root / "runs" / run_id
     if not run_dir.is_dir() or {p.name for p in run_dir.glob("node-*-result.json")} != {"node-%d-result.json" % i for i in range(nodes)}:
         raise SystemExit(1)
     record = json_by_id[run_id]
     results = record.get("results")
     if record.get("nodes") != nodes or not isinstance(results, list) or len(results) != nodes or {item.get("node_id") for item in results if isinstance(item, dict)} != set(range(nodes)):
+        raise SystemExit(1)
+    text_fields = ("scenario_id", "phase", "network", "stream_mode", "outcome")
+    number_fields = ("iteration", "order_index", "block_iteration", "schedule_seed", "planned_scenario_runs", "nodes", "threshold", "batch_size", "bmax", "max_combine_workers", "max_decode_workers")
+    boolean_fields = ("success", "consistent", "deadline_met", "timed_out")
+    if any(record.get(key) != row.get(key) for key in text_fields) or any(type(record.get(key)) is not int or record[key] != int(row[key]) for key in number_fields) or any(record.get(key) is not (row.get(key) == "true") for key in boolean_fields):
         raise SystemExit(1)
     for result in results:
         try:
@@ -526,7 +534,9 @@ for path in sorted(item for item in root.rglob("*") if item.is_file() and item.n
 PY
 }
 
-if [[ "$resume" -eq 1 && -f "$campaign_root/checksums.sha256" ]]; then
+if [[ "$report_only" -eq 1 ]]; then
+  verify_final_checksums
+elif [[ "$resume" -eq 1 && -f "$campaign_root/checksums.sha256" ]]; then
   verify_final_checksums
 fi
 

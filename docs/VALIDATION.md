@@ -247,8 +247,10 @@ diagnostic. Terraform destroyed 35 partial resources, and the phase cleanup
 document passed authenticated regional/IAM and empty-state validation. The
 `4/4` arm was not launched; the user paused this pilot. Available Free Tier
 eligible types in all three regions have at most two vCPUs, so a higher-worker
-comparison requires a separately completed account-plan change and renewed
-preflight before any retry.
+comparison required a Paid plan. AWS confirmed `PAID`/`ACTIVE` on 2026-09-27;
+the user pause still applies. Before any resumed retry, freeze new source,
+image, and matched bundles after the runner fix, and repeat the capacity,
+cost, and exact contract preflight.
 
 The deployable issue #33 contract is frozen at source
 `7d462dc58e6c6a2f763deeded120cd9891fecd63`, BLOC image

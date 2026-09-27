@@ -95,9 +95,10 @@ attempt, `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p1/`, was rejected during
 Terraform apply: this account's Free plan does not permit `c8i.xlarge`.
 The artifact is invalid and contains no measured slots. Terraform destroyed
 35 created resources; the retained cleanup check confirms empty regional and
-IAM inventories and empty state. Every Free Tier eligible instance type
-reported in the three target regions has only two vCPUs, so the intended
-four-worker comparison remains blocked until the account plan changes. The
+IAM inventories and empty state. AWS subsequently reported the account plan
+as `PAID`/`ACTIVE` on 2026-09-27, clearing the instance-eligibility blocker;
+the three regions still offer `c8i.xlarge` within their 16-vCPU quotas and
+have no pending or running instances. The user pause remains in force. The
 `4/4` arm was not launched. No AWS latency result was accepted.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
@@ -797,10 +798,10 @@ release-candidate configuration contract are defined in
 1. Issue #35's local bounded-decode campaign is complete. Preserve its worker
    one/two provenance, rejected/interrupted diagnostics, and local-only scope.
    Issue #36's n4/B=512 three-region `c8i.xlarge` preliminary comparison at
-   combine/decode workers `2/2` and `4/4` is paused after the Free-plan launch
-   rejection. Do not retry or start the `4/4` arm until the user resumes it
-   after an account-plan change and fresh capacity, cost, source/image, and
-   bundle checks.
+   combine/decode workers `2/2` and `4/4` remains paused by the user. The
+   account is now `PAID`/`ACTIVE`, but do not retry or start the `4/4` arm until
+   the user resumes it. First freeze the corrected source, image, and matched
+   bundles again, then repeat capacity, cost, and contract checks.
    A focused local 4/4 integrated smoke passed three of three consistent,
    deadline-met B=512 measurements with both effective counts equal to four;
    it is local preflight evidence only.

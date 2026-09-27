@@ -285,11 +285,13 @@ operator inventory and phase manifest must record the C8i shape. Each arm
 requires its own unique experiment ID and authenticated empty-resource cleanup
 before the next arm. These 30-observation cells are preliminary and cannot
 support p99 or be pooled with earlier T3 results.
-The first issue #36 `2/2` launch was rejected because the account is on the
+The first issue #36 `2/2` launch was rejected because the account was on the
 Free plan and `c8i.xlarge` is ineligible. Its partial topology was destroyed
 and cleanup verified; no measured slots exist. The user paused the pilot, so
-do not retry or launch `4/4` until the account plan changes and the source,
-image, bundle, cost, and regional capacity checks are repeated.
+do not retry or launch `4/4` until the user resumes it. AWS reported the
+account as `PAID`/`ACTIVE` on 2026-09-27. The corrected runner source now
+differs from the published image and original bundles: freeze a new clean
+source/image/bundle pair and repeat cost and regional capacity checks first.
 
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the

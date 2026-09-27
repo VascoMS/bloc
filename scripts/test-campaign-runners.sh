@@ -116,9 +116,18 @@ write_parallel_decode_smoke() {
       printf 'measured-r%03d-%s,%s,measured,%s,%s,1,%s,20260621,3,%s,%s,512,libp2p,persistent-lanes,512,2,%s,2,%s,true,true,completed,true,false,%s,%s\n' "$iteration" "$scenario" "$scenario" "$iteration" "$((order_start + iteration))" "$iteration" "$node" "$threshold" "$workers" "$workers" "$((1000 + node + iteration))" "$((100 + node + iteration))" >>"$root/run_measurements.csv"
     done
   done
-  printf '%s\n' 'node evidence' >"$root/node_measurements.csv"
-  printf '%s\n' 'cluster evidence' >"$root/cluster_measurements.csv"
-  printf '%s\n' '{"run":"evidence"}' >"$root/runs.jsonl"
+  ROOT="$root" python3 - <<'PY'
+import csv, json, os
+from pathlib import Path
+root=Path(os.environ["ROOT"]); rows=list(csv.DictReader((root/"run_measurements.csv").open()))
+with (root/"node_measurements.csv").open("w",newline="") as f:
+ w=csv.DictWriter(f,fieldnames=["run_id","node_id"]); w.writeheader()
+ for r in rows:
+  d=root/"runs"/r["run_id"]; d.mkdir(parents=True,exist_ok=True)
+  for i in range(int(r["nodes"])): w.writerow({"run_id":r["run_id"],"node_id":i}); (d/("node-%d-result.json"%i)).write_text("{}")
+(root/"cluster_measurements.csv").write_text("nodes,threshold,success\n4,3,true\n7,5,true\n10,7,true\n")
+(root/"runs.jsonl").write_text("".join(json.dumps({"run_id":r["run_id"]})+"\n" for r in rows))
+PY
   printf '%s\n' 'scenario evidence' >"$root/scenario_summary.csv"
   printf '%s\n' '{"scenario":"evidence"}' >"$root/scenario_summary.json"
 }
@@ -168,9 +177,9 @@ parallel_decode_fake_bin="$fixture/parallel-decode-fake-bin"
 mkdir -p "$parallel_decode_fake_bin"; : >"$parallel_decode_fake_calls"
 printf '%s\n' '#!/usr/bin/env bash' 'set -eu' 'if [[ "$1" != run ]]; then exec "$PARALLEL_DECODE_REAL_GO" "$@"; fi' 'printf "%s\\n" "$*" >>"$PARALLEL_DECODE_FAKE_CALLS"' 'out=""; workers=""' 'while [[ "$#" -gt 0 ]]; do case "$1" in --out-dir) out="$2"; shift 2 ;; --max-decode-workers) workers="$2"; shift 2 ;; *) shift ;; esac; done' 'mkdir -p "$out"' 'printf "{\\"schema_version\\":\\"bloc-eval-suite/v3\\",\\"stream_mode\\":\\"persistent-lanes\\",\\"experiment_id\\":\\"parallel-decode-control\\",\\"status\\":\\"complete\\",\\"valid\\":true,\\"invalid_reason\\":null,\\"seed\\":20260621,\\"warmups\\":1,\\"repetitions\\":3,\\"repetition_blocks\\":1,\\"planned_runs\\":12,\\"planned_scenario_runs\\":{\\"n4-b512-libp2p\\":3,\\"n7-b512-libp2p\\":3,\\"n10-b512-libp2p\\":3},\\"bmax\\":512,\\"max_combine_workers\\":2,\\"max_decode_workers\\":%s,\\"timeout\\":\\"90s\\",\\"deadline\\":\\"12s\\",\\"execution_mode\\":\\"persistent\\",\\"scenarios\\":[{\\"id\\":\\"n4-b512-libp2p\\",\\"nodes\\":4,\\"threshold\\":3,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n7-b512-libp2p\\",\\"nodes\\":7,\\"threshold\\":5,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"},{\\"id\\":\\"n10-b512-libp2p\\",\\"nodes\\":10,\\"threshold\\":7,\\"batch_size\\":512,\\"network\\":\\"libp2p\\"}]}\\n" "$workers" >"$out/manifest.json"' 'printf "%s\\n" "phase,nodes,batch_size,bmax,max_combine_workers,effective_combine_workers,max_decode_workers,effective_decode_workers,success,consistent,deadline_met,timed_out,total_slot_us,ciphertext_decode_us" >"$out/run_measurements.csv"' 'for node in 4 7 10; do for iteration in 1 2 3; do printf "measured,%s,512,512,2,2,%s,%s,true,true,true,false,%s,%s\\n" "$node" "$workers" "$workers" "$((1000 + node + iteration))" "$((100 + node + iteration))" >>"$out/run_measurements.csv"; done; done' >"$parallel_decode_fake_bin/go"
 chmod +x "$parallel_decode_fake_bin/go"
-printf '%s\n' 'for evidence in manifest.json run_measurements.csv node_measurements.csv cluster_measurements.csv runs.jsonl scenario_summary.csv scenario_summary.json; do cp "$PARALLEL_DECODE_CONTROL_TEMPLATE/$evidence" "$out/$evidence"; done' >>"$parallel_decode_fake_bin/go"
+printf '%s\n' 'for evidence in manifest.json run_measurements.csv node_measurements.csv cluster_measurements.csv runs.jsonl scenario_summary.csv scenario_summary.json; do cp "$PARALLEL_DECODE_CONTROL_TEMPLATE/$evidence" "$out/$evidence"; done' 'cp -R "$PARALLEL_DECODE_CONTROL_TEMPLATE/runs" "$out/runs"' >>"$parallel_decode_fake_bin/go"
 set +e
-PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" BLOC_CAMPAIGN_TEST_ALLOW_DIRTY=1 bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume
+PATH="$parallel_decode_fake_bin:$PATH" PARALLEL_DECODE_REAL_GO="$parallel_decode_real_go" PARALLEL_DECODE_CONTROL_TEMPLATE="$parallel_decode_control_template" PARALLEL_DECODE_FAKE_CALLS="$parallel_decode_fake_calls" bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume
 status=$?
 set -e
 [[ "$status" -eq 0 ]] || { echo "parallel decode resume did not recover a header-only invalid control smoke" >&2; exit 1; }
@@ -184,7 +193,7 @@ python3 -c 'import json, sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$
 assert_parallel_decode_report_rejected() {
   local label="$1"
   set +e
-  BLOC_CAMPAIGN_TEST_ALLOW_DIRTY=1 bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume --report-only >/dev/null 2>&1
+  bash bloc-node/scripts/run-parallel-decode-campaign.sh --campaign-id "$parallel_decode_id" --resume --report-only >/dev/null 2>&1
   status=$?
   set -e
   [[ "$status" -ne 0 ]] || { echo "parallel decode report-only accepted $label" >&2; exit 1; }

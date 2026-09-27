@@ -88,7 +88,7 @@ PY
 
 validate_contract() {
   [[ -f "$contract_file" ]] || bloc_die "campaign has no immutable contract and cannot be resumed or re-attested"
-  if [[ -n "$(git -C "$repo_root" status --porcelain)" && "${BLOC_CAMPAIGN_TEST_ALLOW_DIRTY:-}" != "1" ]]; then
+  if [[ -n "$(git -C "$repo_root" status --porcelain)" ]]; then
     bloc_die "campaign checkout is dirty; contract validation requires the original clean source"
   fi
   python3 - "$contract_file" "$campaign_id" "$repo_root" <<'PY'
@@ -122,7 +122,7 @@ run_attempt() {
   local stage="$1" working_dir="$2"; shift 2
   local attempt command_file started ended status arg
   local -a command_args
-  attempt="$campaign_root/attempts/$stage/$(bloc_utc_stamp)"
+  attempt="$(mktemp -d "$campaign_root/attempts/$stage/attempt.XXXXXX")"
   mkdir -p "$attempt/output"
   command_args=()
   for arg in "$@"; do
@@ -249,6 +249,27 @@ for nodes, group in measured_groups.items():
     for iteration, row in enumerate(sorted(group, key=lambda item: int(item["iteration"])), start=1):
         if row.get("iteration") != str(iteration) or row.get("order_index") != str(first_order + iteration) or row.get("measurement_block") != "1" or row.get("block_iteration") != str(iteration):
             raise SystemExit(1)
+# The summary files are not sufficient evidence: bind every scheduled run to
+# its node rows, JSONL record, and per-node retained result.
+try:
+    node_rows = list(csv.DictReader((root / "node_measurements.csv").open(newline="", encoding="utf-8-sig")))
+    cluster_rows = list(csv.DictReader((root / "cluster_measurements.csv").open(newline="", encoding="utf-8-sig")))
+    json_runs = [json.loads(line) for line in (root / "runs.jsonl").read_text(encoding="utf-8").splitlines() if line]
+except (OSError, ValueError):
+    raise SystemExit(1)
+run_ids = {row.get("run_id") for row in rows}
+if len(node_rows) != 84 or len(json_runs) != 12 or {row.get("run_id") for row in node_rows} != run_ids or {row.get("run_id") for row in json_runs} != run_ids:
+    raise SystemExit(1)
+for row in rows:
+    run_id, nodes = row.get("run_id"), int(row["nodes"])
+    matching = [item for item in node_rows if item.get("run_id") == run_id]
+    if len(matching) != nodes or {item.get("node_id") for item in matching} != {str(i) for i in range(nodes)}:
+        raise SystemExit(1)
+    run_dir = root / "runs" / run_id
+    if not run_dir.is_dir() or {p.name for p in run_dir.glob("node-*-result.json")} != {"node-%d-result.json" % i for i in range(nodes)}:
+        raise SystemExit(1)
+if len(cluster_rows) != 3 or {(row.get("nodes"), row.get("threshold"), row.get("success")) for row in cluster_rows} != {("4", "3", "true"), ("7", "5", "true"), ("10", "7", "true")}:
+    raise SystemExit(1)
 PY
 }
 
@@ -299,10 +320,17 @@ verify_final_checksums() {
   python3 - "$campaign_root" <<'PY'
 import hashlib, sys
 from pathlib import Path
-root = Path(sys.argv[1])
-for line in (root / "checksums.sha256").read_text(encoding="utf-8").splitlines():
-    digest, relative = line.split("  ", 1); path = root / relative
-    if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest: raise SystemExit("final checksum drift: " + relative)
+root = Path(sys.argv[1]); listed = {}
+try:
+    for line in (root / "checksums.sha256").read_text(encoding="utf-8").splitlines():
+        digest, relative = line.split("  ", 1)
+        if relative in listed or not digest or not relative: raise ValueError(relative)
+        listed[relative] = digest
+except ValueError: raise SystemExit("invalid final checksum manifest")
+actual = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob("*") if p.is_file() and p.name != "checksums.sha256"}
+if set(listed) != set(actual): raise SystemExit("final checksum coverage drift")
+for relative, digest in listed.items():
+    if actual[relative] != digest: raise SystemExit("final checksum drift: " + relative)
 PY
 }
 
@@ -486,8 +514,11 @@ for path in sorted(item for item in root.rglob("*") if item.is_file() and item.n
 PY
 }
 
-if [[ "$report_only" -eq 1 ]]; then
+if [[ "$resume" -eq 1 && -f "$campaign_root/checksums.sha256" ]]; then
   verify_final_checksums
+fi
+
+if [[ "$report_only" -eq 1 ]]; then
   validate_accepted_inputs
 else
   if ! benchmark_complete "$benchmark_log" "${benchmark_log}.receipt.json"; then

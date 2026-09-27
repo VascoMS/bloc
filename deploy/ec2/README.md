@@ -286,12 +286,17 @@ requires its own unique experiment ID and authenticated empty-resource cleanup
 before the next arm. These 30-observation cells are preliminary and cannot
 support p99 or be pooled with earlier T3 results.
 The first issue #36 `2/2` launch was rejected because the account was on the
-Free plan and `c8i.xlarge` is ineligible. Its partial topology was destroyed
-and cleanup verified; no measured slots exist. The user paused the pilot, so
-do not retry or launch `4/4` until the user resumes it. AWS reported the
-account as `PAID`/`ACTIVE` on 2026-09-27. The corrected runner source now
-differs from the published image and original bundles: freeze a new clean
-source/image/bundle pair and repeat cost and regional capacity checks first.
+Free plan and `c8i.xlarge` was ineligible. Its partial topology was destroyed
+and cleanup verified; no measured slots exist. AWS reported the account as
+`PAID`/`ACTIVE` on 2026-09-27, and the user resumed the pilot.
+The next `2/2` attempt created the C8i topology but failed before measurement
+because the `bloc-node` materializer still required `t3.small` operators.
+All 39 Terraform resources were destroyed and cleanup verified. The
+materializer now accepts the exact n4/BMax-512 C8i pilot shape; both bundles
+passed offline materialization against the saved live inventory. Freeze the
+corrected source, image, and matched bundles again and repeat cost/capacity
+checks before retrying `2/2`; launch `4/4` only after a valid first arm and
+verified cleanup.
 
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the

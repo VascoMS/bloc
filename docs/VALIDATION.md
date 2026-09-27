@@ -247,10 +247,18 @@ diagnostic. Terraform destroyed 35 partial resources, and the phase cleanup
 document passed authenticated regional/IAM and empty-state validation. The
 `4/4` arm was not launched; the user paused this pilot. Available Free Tier
 eligible types in all three regions have at most two vCPUs, so a higher-worker
-comparison required a Paid plan. AWS confirmed `PAID`/`ACTIVE` on 2026-09-27;
-the user pause still applies. Before any resumed retry, freeze new source,
-image, and matched bundles after the runner fix, and repeat the capacity,
-cost, and exact contract preflight.
+comparison required a Paid plan. AWS confirmed `PAID`/`ACTIVE` on 2026-09-27.
+The user resumed the pilot, and the next `2/2` attempt
+(`bloc-ec2-i36-tr-n4-b512-w2-p2`) created the C8i topology but failed at
+public-configuration materialization because that validator still required
+`t3.small` operators. This phase is also invalid and has no slot measurements;
+all 39 Terraform resources were destroyed and authenticated cleanup passed.
+The focused correction restricts C8i admission to the exact three-region
+n4/BMax-512 2/2 or 4/4 bundle shape. Both bundles materialized offline against
+the saved live C8i inventory, and the full normal `bloc-node` suite passed.
+Freeze a new source, image, and matched bundles and repeat capacity, cost, and
+exact contract preflight before a live retry. The full `bloc-node` race suite
+remains waived, not passed.
 
 The deployable issue #33 contract is frozen at source
 `7d462dc58e6c6a2f763deeded120cd9891fecd63`, BLOC image

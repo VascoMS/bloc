@@ -67,7 +67,7 @@ func buildMaterializedCampaignConfigs(bundle campaignBundle, inventory ec2Invent
 			return ConfigFile{}, nil, remoteEvalConfig{}, fmt.Errorf("campaign node ids must be consecutive from zero")
 		}
 	}
-	if err := validateCampaignInventoryPlacement(options.Topology, inventory.Controller, nodes); err != nil {
+	if err := validateCampaignInventoryPlacement(options.Topology, inventory.Controller, nodes, bundle); err != nil {
 		return ConfigFile{}, nil, remoteEvalConfig{}, err
 	}
 	crs, err := os.ReadFile(bundle.CRSPath)
@@ -144,16 +144,26 @@ func buildMaterializedCampaignConfigs(bundle campaignBundle, inventory ec2Invent
 	return cluster, crs, remote, nil
 }
 
-func validateCampaignInventoryPlacement(topology string, controller *ec2InventoryHost, nodes []ec2InventoryHost) error {
+func validateCampaignInventoryPlacement(topology string, controller *ec2InventoryHost, nodes []ec2InventoryHost, bundle campaignBundle) error {
 	if controller == nil {
 		return fmt.Errorf("campaign inventory requires a controller")
 	}
 	if controller.InstanceType != "t3.small" {
 		return fmt.Errorf("campaign controller must use t3.small")
 	}
+	operatorInstanceType := "t3.small"
+	if len(nodes) > 0 && nodes[0].InstanceType == "c8i.xlarge" {
+		workers := bundle.Manifest.MaxCombineWorkers
+		if topology != "T2-three-region" || len(nodes) != 4 || bundle.Identity.BMax != 512 ||
+			(workers != 2 && workers != 4) || bundle.Manifest.MaxDecodeWorkers != workers ||
+			bundle.Identity.Limits.MaxCombineWorkers != workers || bundle.Identity.Limits.MaxDecodeWorkers != workers {
+			return fmt.Errorf("c8i.xlarge operators require the n4 BMax-512 matched-worker three-region pilot")
+		}
+		operatorInstanceType = "c8i.xlarge"
+	}
 	for _, node := range nodes {
-		if node.InstanceType != "t3.small" {
-			return fmt.Errorf("campaign operator %d must use t3.small", node.ID)
+		if node.InstanceType != operatorInstanceType {
+			return fmt.Errorf("campaign operator %d must use %s", node.ID, operatorInstanceType)
 		}
 	}
 	switch topology {

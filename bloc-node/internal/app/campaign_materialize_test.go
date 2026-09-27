@@ -101,6 +101,23 @@ func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 	if got := remote.MaxDecodeWorkers; got != 2 {
 		t.Fatalf("remote config max decode workers = %d, want 2", got)
 	}
+	c8iInventory := campaignTestInventory("three-region")
+	for i := range c8iInventory.Nodes {
+		c8iInventory.Nodes[i].InstanceType = "c8i.xlarge"
+	}
+	for _, workers := range []int{2, 4} {
+		bundle.Identity.Limits.MaxCombineWorkers = workers
+		bundle.Identity.Limits.MaxDecodeWorkers = workers
+		bundle.Manifest.MaxCombineWorkers = workers
+		bundle.Manifest.MaxDecodeWorkers = workers
+		if _, _, _, err := buildMaterializedCampaignConfigs(bundle, c8iInventory, options); err != nil {
+			t.Fatalf("worker %d C8i materialization: %v", workers, err)
+		}
+	}
+	bundle.Identity.BMax = 128
+	if _, _, _, err := buildMaterializedCampaignConfigs(bundle, c8iInventory, options); err == nil {
+		t.Fatal("C8i materialization accepted BMax 128")
+	}
 }
 
 func TestMaterializeCampaignConfigEnablesACSTraceOnlyWhenRequested(t *testing.T) {

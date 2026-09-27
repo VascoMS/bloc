@@ -88,7 +88,7 @@ and final checksums were verified before report regeneration. The pre-hardening
 sandbox EPERM control attempt is also excluded. This
 is neither AWS, p99, nor thesis-latency evidence: it allocated no AWS resources
 and does not authorize AWS activity.
-Issue #36's n4/B=512 C8i comparison is paused at the user's request. Clean
+Issue #36's n4/B=512 C8i comparison was initially paused. Clean
 source `ce35218be4331cac0d43b908deff539837460f7c`, digest-pinned private
 images, and two matched bundles passed preflight. The first `2/2` three-region
 attempt, `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p1/`, was rejected during
@@ -98,8 +98,17 @@ The artifact is invalid and contains no measured slots. Terraform destroyed
 IAM inventories and empty state. AWS subsequently reported the account plan
 as `PAID`/`ACTIVE` on 2026-09-27, clearing the instance-eligibility blocker;
 the three regions still offer `c8i.xlarge` within their 16-vCPU quotas and
-have no pending or running instances. The user pause remains in force. The
-`4/4` arm was not launched. No AWS latency result was accepted.
+had no pending or running instances before the resumed attempt. The resumed
+`2/2` attempt `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p2/` successfully
+created the C8i topology but failed before measurement because the public
+configuration materializer still required `t3.small` operators. This second
+artifact is invalid and contains no measured slots; all 39 Terraform
+resources were destroyed and authenticated cleanup passed. The materializer
+now admits C8i only for the exact three-region n4/BMax-512 matched-worker
+pilot; focused and full normal `bloc-node` tests passed, and both 2/2 and 4/4
+bundles materialized offline against the saved C8i inventory. A new clean
+source/image/bundle freeze is required before retry. The `4/4` AWS arm has
+not launched. No new AWS latency result was accepted.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -798,10 +807,12 @@ release-candidate configuration contract are defined in
 1. Issue #35's local bounded-decode campaign is complete. Preserve its worker
    one/two provenance, rejected/interrupted diagnostics, and local-only scope.
    Issue #36's n4/B=512 three-region `c8i.xlarge` preliminary comparison at
-   combine/decode workers `2/2` and `4/4` remains paused by the user. The
-   account is now `PAID`/`ACTIVE`, but do not retry or start the `4/4` arm until
-   the user resumes it. First freeze the corrected source, image, and matched
-   bundles again, then repeat capacity, cost, and contract checks.
+   combine/decode workers `2/2` and `4/4` was resumed by the user. The
+   account is `PAID`/`ACTIVE`; the first resumed `2/2` attempt reached C8i
+   topology apply but failed during materialization, with verified cleanup.
+   Freeze the corrected source, image, and matched bundles, then repeat
+   capacity, cost, and contract checks before retrying `2/2`. Start `4/4`
+   only after the retried arm's evidence and cleanup pass.
    A focused local 4/4 integrated smoke passed three of three consistent,
    deadline-met B=512 measurements with both effective counts equal to four;
    it is local preflight evidence only.

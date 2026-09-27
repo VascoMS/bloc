@@ -421,4 +421,5 @@ startup harness and unchanged 12-second slot deadline. Generated evidence,
 including rejected/interrupted diagnostics, remains under ignored `results/`
 directories; accepted benchmark/smoke stages require exit-zero receipts and
 complete raw evaluator evidence, while incomplete attempts are retained as
-diagnostics. A local candidate never authorizes AWS work.
+diagnostics. Resume and report-only verify the exact retained checksum inventory
+before mutation. A local candidate never authorizes AWS work.

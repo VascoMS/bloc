@@ -76,3 +76,13 @@ source/settings/provenance, raw/final checksum drift, receipts, incomplete
 smoke evidence, and retry retention. Runner fix commit: `b8d3704`. The
 nonzero sandbox EPERM control attempt remains retained under `attempts/` and is
 excluded. No AWS, push, merge, or image build occurred.
+
+## Review-fix round 2
+
+Commit `1b55b66` removes the dirty-checkout escape hatch entirely. Resume and
+report-only now verify an exact one-to-one final checksum inventory before any
+mutation; added, missing, unlisted, or altered retained files fail closed.
+Attempts use collision-resistant `mktemp -d` directories. Smoke acceptance now
+binds all 12 run rows to 84 node rows, 12 JSONL records, three successful
+cluster rows, and each retained per-run/node result file. The runner suite and
+Bash syntax checks passed; the accepted 20260927 measurements were not rerun.

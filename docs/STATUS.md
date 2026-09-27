@@ -88,33 +88,21 @@ and final checksums were verified before report regeneration. The pre-hardening
 sandbox EPERM control attempt is also excluded. This
 is neither AWS, p99, nor thesis-latency evidence: it allocated no AWS resources
 and does not authorize AWS activity.
-Issue #36's n4/B=512 C8i comparison was initially paused. Clean
-source `ce35218be4331cac0d43b908deff539837460f7c`, digest-pinned private
-images, and two matched bundles passed preflight. The first `2/2` three-region
-attempt, `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p1/`, was rejected during
-Terraform apply: this account's Free plan does not permit `c8i.xlarge`.
-The artifact is invalid and contains no measured slots. Terraform destroyed
-35 created resources; the retained cleanup check confirms empty regional and
-IAM inventories and empty state. AWS subsequently reported the account plan
-as `PAID`/`ACTIVE` on 2026-09-27, clearing the instance-eligibility blocker;
-the three regions still offer `c8i.xlarge` within their 16-vCPU quotas and
-had no pending or running instances before the resumed attempt. The resumed
-`2/2` attempt `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p2/` successfully
-created the C8i topology but failed before measurement because the public
-configuration materializer still required `t3.small` operators. This second
-artifact is invalid and contains no measured slots; all 39 Terraform
-resources were destroyed and authenticated cleanup passed. The materializer
-now admits C8i only for the exact three-region n4/BMax-512 matched-worker
-pilot; focused and full normal `bloc-node` tests passed, and both 2/2 and 4/4
-bundles materialized offline against the saved C8i inventory. The subsequent
-`2/2` attempt `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p3/` reached healthy
-services but failed immediately at measurement because the runner passed an
-unsupported decode-worker flag to `eval-remote`; it has no measured slots and
-is invalid. Its 39 Terraform resources were destroyed and authenticated
-cleanup passed. The runner now takes decode-worker provenance from the
-validated remote configuration. A new clean source/image/bundle freeze is
-required before retry. The `4/4` AWS arm has not launched. No new AWS latency
-result was accepted.
+Issue #36's separately authorized n4/B=512 three-region `c8i.xlarge` pilot
+is complete at clean source `3886e44360a7ceb22d4f5318f82fa0ac5714414c`
+with digest-pinned images and independently verified matched bundles. Retained
+`2/2` and `4/4` arms are
+`results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p4/` and
+`results/ec2/bloc-ec2-i36-tr-n4-b512-w4-p1/`. Each had 30/30 successful,
+cross-node consistent, deadline-met measured slots in three blocks. Total-slot
+p50 was `3588.507 ms` and `3128.565 ms` respectively, a `12.82%` lower p50
+for `4/4` in this preliminary comparison. Both phase and authenticated cleanup
+validators passed; each deployment destroyed 39 resources, fresh regional/IAM
+absence checks passed, and both 231-entry checksum manifests verify. Earlier
+`2/2` attempts p1/p2/p3 remain invalid diagnostics with no measured slots and
+verified cleanup. The issue update is pending explicit publication approval
+after automatic approval review rejected the AWS evidence comment. These 30
+observations do not support p99, n7/n10, or thesis-latency claims.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -810,21 +798,13 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Issue #35's local bounded-decode campaign is complete. Preserve its worker
-   one/two provenance, rejected/interrupted diagnostics, and local-only scope.
-   Issue #36's n4/B=512 three-region `c8i.xlarge` preliminary comparison at
-   combine/decode workers `2/2` and `4/4` was resumed by the user. The
-   account is `PAID`/`ACTIVE`; the first resumed `2/2` attempt reached C8i
-   topology apply but failed during materialization, with verified cleanup.
-   The next `2/2` attempt reached healthy services but its evaluator rejected
-   an unsupported runner flag; teardown and authenticated cleanup passed.
-   Freeze the corrected runner source, image, and matched bundles, then repeat
-   capacity, cost, and contract checks before retrying `2/2`. Start `4/4`
-   only after the retried arm's evidence and cleanup pass.
-   A focused local 4/4 integrated smoke passed three of three consistent,
-   deadline-met B=512 measurements with both effective counts equal to four;
-   it is local preflight evidence only.
-   The first arm's failed attempt and verified cleanup are diagnostic only.
+1. Preserve issue #35's complete local bounded-decode campaign and issue #36's
+   two accepted preliminary AWS arms with their distinct worker provenance,
+   checksum manifests, and verified cleanup. Keep the p1/p2/p3 AWS attempts as
+   invalid diagnostics. Analyze the n4 C8i result before proposing any larger
+   worker sweep, n7/n10 run, or thesis-latency claim; each would need separate
+   authorization and evidence. Post the issue #36 validation outcome only
+   after the rejected GitHub publication receives explicit approval.
 2. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as

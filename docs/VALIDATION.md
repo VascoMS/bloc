@@ -262,9 +262,29 @@ services but failed before its first measured slot: the runner supplied
 The evaluator reads the worker count from the validated remote configuration;
 the unsupported argument was removed and the focused lifecycle and runner
 tests passed. This phase is invalid with no measured slots. Terraform destroyed
-all 39 resources and authenticated cleanup passed. Freeze a new source, image,
-and matched bundles and repeat capacity, cost, and exact contract preflight
-before a live retry. The full `bloc-node` race suite remains waived, not passed.
+all 39 resources and authenticated cleanup passed. The final clean source
+`3886e44360a7ceb22d4f5318f82fa0ac5714414c` and a verified private ECR
+manifest digest were bound into two independently verified bundles sharing the
+same CRS, shares, encrypted corpus, placement, and schedule. Exact runner
+contract checks and fresh regional offering, quota, absence, and cost checks
+passed before each launch.
+
+The accepted `2/2` arm is
+`results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p4/`; the accepted `4/4` arm is
+`results/ec2/bloc-ec2-i36-tr-n4-b512-w4-p1/`. Each has 30/30 successful,
+consistent, deadline-met measured slots in three balanced blocks. Aggregate
+total-slot p50 was `3588.507/3128.565 ms` for `2/2` and `4/4`; the latter is
+`12.82%` lower in this preliminary n4 C8i comparison. Combine p50 was
+`2076.504/1718.356 ms` and ciphertext-decode p50 was `315.528/245.711 ms`.
+Both final-phase and cleanup validators passed, Terraform destroyed all 39
+resources after each arm, fresh authenticated regional/IAM absence audits and
+empty state passed, and the provider-cache-free 231-entry checksum manifests
+verify. Their manifest SHA-256 values are
+`0922224284f7f09d03503ddcc6c76343f8a787a18cf449cdcb5971de729b7189`
+and `9a16d9e5b9f9425b33946c1ab52aa96d2cd418b5165835bc2a01b8be3edd05c6`.
+These rows are not p99-eligible, are not pooled with the T3 campaigns, and do
+not establish n7/n10 or thesis-latency performance. The full `bloc-node` race
+suite remains waived, not passed.
 
 The deployable issue #33 contract is frozen at source
 `7d462dc58e6c6a2f763deeded120cd9891fecd63`, BLOC image

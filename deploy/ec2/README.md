@@ -297,9 +297,14 @@ passed offline materialization against the saved live inventory. The next
 `2/2` retry reached healthy services but the evaluator rejected an unsupported
 `--max-decode-workers` runner argument before measurement. Its 39 resources
 were destroyed and cleanup verified. The runner now relies on worker
-provenance in `remote-eval.json`. Freeze the corrected source, image, and
-matched bundles again and repeat cost/capacity checks before retrying `2/2`;
-launch `4/4` only after a valid first arm and verified cleanup.
+provenance in `remote-eval.json`. The clean-source retry `w2-p4` and matched
+`w4-p1` arm then completed 30/30 successful, consistent, deadline-met measured
+slots each. Both retained phase and cleanup validators passed, 39 Terraform
+resources per arm were destroyed, and fresh regional/IAM absence audits passed.
+Their provider-cache-free artifacts and checksum manifests are retained under
+`results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p4/` and
+`results/ec2/bloc-ec2-i36-tr-n4-b512-w4-p1/`. These preliminary n4 C8i
+results do not authorize a larger sweep or a p99 claim.
 
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the

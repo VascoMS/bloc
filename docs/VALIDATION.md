@@ -242,6 +242,45 @@ controller. Current on-demand rates imply about `$1.41302/hour` for the fleet;
 keep the two capped arms and transfer/storage/IPv4 allowance inside the
 combined `$30` stop ceiling.
 
+The accepted n7 pilot used clean source
+`4325517b4be312267f2fd3f66b24c70b4f68202e`, private node image digest
+`sha256:447fd7ac940c7993f559a13bcc74572e9706ade916477ef66a4efdc14ce5b1f9`,
+and the verified existing mempool image digest
+`sha256:b695e66930244ce78106c1331251a8521fd3350356535a1097e52f21b329ffc3`.
+The independently verified `results/ec2/i37-n7-c8i-bundles-4325517-oci/w2/`
+and `w4/` bundles share identical CRS, seven operator secrets, encrypted
+corpus, public configuration ID, and encrypted corpus ID. Exact runner
+`--validate-only` checks passed for both distinct experiment IDs before launch.
+The unchanged three-region Terraform configuration passed `terraform validate`
+with provider execution access.
+
+Retained AWS arms `results/ec2/bloc-ec2-i37-tr-n7-b512-w2-p1/` and
+`results/ec2/bloc-ec2-i37-tr-n7-b512-w4-p1/` each contain 30/30 successful,
+cross-node consistent, deadline-met measured slots, split across three
+balanced blocks after five warmups. Every measured row records the matching
+configured and effective combine/decode worker count. Median phase fields,
+in milliseconds, are:
+
+| Recorded field | `2/2` | `4/4` | Change |
+|---|---:|---:|---:|
+| Total slot | 3636.662 | 3175.069 | -12.69% |
+| ACS | 706.488 | 703.806 | -0.38% |
+| Merge/plan | 351.661 | 291.886 | -17.00% |
+| Ciphertext decode | 312.687 | 246.858 | -21.05% |
+| BTE combine | 2144.553 | 1726.523 | -19.49% |
+| Materialization | 74.701 | 75.276 | +0.77% |
+
+These recorded fields may overlap and their medians are not additive. The
+phase and cleanup validators passed independently for both arms. Terraform
+destroyed 42 resources per arm; fresh authenticated regional/IAM absence and
+empty-state checks passed after each. Both provider-cache-free 339-entry
+checksum manifests verify. Their manifest SHA-256 values are
+`c6177af973eb02ad09b223ea047a7c4b7864cfb9df724e63587d34602bf6347d`
+and `6b769d26482246ead8657e42ca14028a6b1677ad49f320f984737de895f7edb3`.
+The observed pilot runtime stayed within its stop ceiling, but billed AWS cost
+is not yet final. Keep n4, n7, and T3 samples separate; 30 samples per arm
+cannot support p99 or a thesis-latency claim.
+
 Issue #36 is a separately authorized preliminary n4/B=512 three-region AWS
 worker comparison. The matched `c8i.xlarge` operator arms use combine/decode
 worker pairs `2/2` and `4/4`, a `t3.small` controller, trace-off

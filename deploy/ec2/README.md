@@ -313,6 +313,15 @@ encrypted corpus, source/image pair, five warmups, 30 measured slots in three
 blocks, and 12-second deadline. Confirm the seven-operator regional footprint
 and live quotas before launch, and prove authenticated cleanup before the
 second arm. n10, full-size runs, and p99 remain outside this pilot.
+The clean-source `w2-p1` and `w4-p1` arms completed 30/30 successful,
+consistent, deadline-met measured slots each. Their total-slot p50s were
+`3636.662 ms` and `3175.069 ms`. The retained phase and cleanup validators,
+fresh regional/IAM absence checks, empty Terraform states, and both 339-entry
+checksum manifests passed; Terraform destroyed 42 resources per arm. The
+provider-cache-free artifacts are
+`results/ec2/bloc-ec2-i37-tr-n7-b512-w2-p1/` and
+`results/ec2/bloc-ec2-i37-tr-n7-b512-w4-p1/`. These preliminary n7 results
+do not authorize an n10 or full-size continuation.
 
 The n10 capacity preflight is 11 `t3.small` instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the

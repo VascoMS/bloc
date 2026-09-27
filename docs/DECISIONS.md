@@ -796,3 +796,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: Equal operator hardware and cryptographic workload isolate the joint worker-setting effect while fitting the current quotas. The smaller pilot bounds cost and tests the new EC2 shape before any larger committee.
 - Consequences: Historical T3 evidence remains separate. The pilot cannot support p99, a thesis-latency claim, or n7/n10/full continuation. New source, image, bundle, cost, and cleanup checks are mandatory before and after live execution.
 - Related files: `deploy/ec2/terraform-three-region/`, `scripts/lib/final-campaign-contract.sh`, `scripts/lib/campaign_artifacts.py`, `docs/VALIDATION.md`, `deploy/ec2/README.md`
+
+## 0034. Extend the matched C8i pilot to n7 before a larger campaign
+
+- Date: 2026-09-27
+- Status: Accepted
+- Context: Issue #36's n4/B=512 matched `2/2` and `4/4` C8i arms both passed 30/30 deadline-met observations and cleanup. The user separately authorized the next n7 committee pilot. Seven C8i operators plus one T3 controller fit the live 16-vCPU regional quotas at 14/8/8 vCPUs.
+- Options considered: stop at n4; run n7 with the same two matched worker settings; or expand directly to n10 or 1,000 observations.
+- Decision: Issue #37 runs only n7/t5 B=512 three-region `2/2` and `4/4` extension-pilot arms, preserving the same private CRS, shares, encrypted corpus, source/image pair, 5-warmup/30-measurement/3-block schedule, and 12-second deadline. Each arm has its own verified bundle manifest, experiment ID, retained evidence, and authenticated cleanup gate.
+- Rationale: The narrow continuation tests whether the n4 direction persists at a larger committee while keeping cost, quota use, and attribution bounded.
+- Consequences: The accepted n7 arms remain preliminary and separate from n4/T3 evidence. They do not authorize n10, p99, a thesis-latency claim, or a full-size campaign.
+- Related files: `scripts/lib/final-campaign-contract.sh`, `bloc-node/internal/app/campaign_materialize.go`, `scripts/lib/campaign_artifacts.py`, `docs/VALIDATION.md`, `deploy/ec2/README.md`

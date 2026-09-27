@@ -76,11 +76,12 @@ final_topology_prepare() {
 final_topology_apply() {
   local artifact_root="$1" work
   work="$artifact_root/generated-public/terraform"
-  terraform -chdir="$work" init -input=false
-  AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" apply -input=false -auto-approve
-  AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" output -json inventory >"$artifact_root/inventory.json"
-  AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" output -json peering_connection_ids >"$artifact_root/peering-connection-ids.json"
-  final_three_region_validate_inventory "$artifact_root/inventory.json" "$FINAL_NODE_COUNT"
+  terraform -chdir="$work" init -input=false || return 1
+  AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" apply -input=false -auto-approve || return 1
+  AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" output -json inventory >"$artifact_root/inventory.json" || return 1
+  AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" output -json peering_connection_ids >"$artifact_root/peering-connection-ids.json" || return 1
+  [[ -s "$artifact_root/inventory.json" && -s "$artifact_root/peering-connection-ids.json" ]] || return 1
+  final_three_region_validate_inventory "$artifact_root/inventory.json" "$FINAL_NODE_COUNT" || return 1
   jq -e 'length == 3 and ([.[]] | unique | length == 3) and all(.[]; type == "string" and length > 0)' \
     "$artifact_root/peering-connection-ids.json" >/dev/null
 }

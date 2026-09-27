@@ -22,6 +22,7 @@ PYTHONPYCACHEPREFIX="${TMPDIR:-/tmp}/bloc-runner-pycache" python3 -m unittest sc
 grep -Fqx '!mempool-il/' .dockerignore || { echo "Docker build context excludes the mempool-il module" >&2; exit 1; }
 grep -Fqx '!mempool-il/**' .dockerignore || { echo "Docker build context excludes mempool-il source files" >&2; exit 1; }
 bash scripts/tests/test-final-campaign-contract.sh
+bash scripts/tests/test-final-campaign-three-region-apply.sh
 bash scripts/tests/test-final-remote-job.sh
 
 bash bloc-node/scripts/run-acs-safety-campaign.sh --validate-only

@@ -425,7 +425,8 @@ final_execute_measurement() {
 
 final_recover_artifacts() {
   local artifact_root="$1" inventory="$artifact_root/inventory.json" host_json host key id
-  [[ -f "$inventory" ]] || return 0
+  [[ -s "$inventory" ]] || return 0
+  jq -e '(.controller.public_ip | type == "string" and length > 0) and (.nodes | type == "array")' "$inventory" >/dev/null 2>&1 || return 0
   host_json="$(jq -c .controller "$inventory")"; host="$(jq -r .public_ip <<<"$host_json")"; key="$(final_topology_key_for_host "$host_json")"
   mkdir -p "$artifact_root/scenarios/controller"
   final_rsync "$key" /opt/bloc/ec2/results/ "$host" "$artifact_root/scenarios/controller/" || return 1

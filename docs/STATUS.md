@@ -88,6 +88,17 @@ and final checksums were verified before report regeneration. The pre-hardening
 sandbox EPERM control attempt is also excluded. This
 is neither AWS, p99, nor thesis-latency evidence: it allocated no AWS resources
 and does not authorize AWS activity.
+Issue #36's n4/B=512 C8i comparison is paused at the user's request. Clean
+source `ce35218be4331cac0d43b908deff539837460f7c`, digest-pinned private
+images, and two matched bundles passed preflight. The first `2/2` three-region
+attempt, `results/ec2/bloc-ec2-i36-tr-n4-b512-w2-p1/`, was rejected during
+Terraform apply: this account's Free plan does not permit `c8i.xlarge`.
+The artifact is invalid and contains no measured slots. Terraform destroyed
+35 created resources; the retained cleanup check confirms empty regional and
+IAM inventories and empty state. Every Free Tier eligible instance type
+reported in the three target regions has only two vCPUs, so the intended
+four-worker comparison remains blocked until the account plan changes. The
+`4/4` arm was not launched. No AWS latency result was accepted.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -785,13 +796,15 @@ release-candidate configuration contract are defined in
 
 1. Issue #35's local bounded-decode campaign is complete. Preserve its worker
    one/two provenance, rejected/interrupted diagnostics, and local-only scope.
-   Issue #36 separately authorizes preparation of two n4/B=512 three-region
-   `c8i.xlarge` preliminary arms at combine/decode workers `2/2` and `4/4`.
+   Issue #36's n4/B=512 three-region `c8i.xlarge` preliminary comparison at
+   combine/decode workers `2/2` and `4/4` is paused after the Free-plan launch
+   rejection. Do not retry or start the `4/4` arm until the user resumes it
+   after an account-plan change and fresh capacity, cost, source/image, and
+   bundle checks.
    A focused local 4/4 integrated smoke passed three of three consistent,
    deadline-met B=512 measurements with both effective counts equal to four;
    it is local preflight evidence only.
-   Freeze and validate the new source, images, bundles, cost ceiling, and EC2
-   procedure before any live allocation.
+   The first arm's failed attempt and verified cleanup are diagnostic only.
 2. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as

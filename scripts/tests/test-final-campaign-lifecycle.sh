@@ -560,6 +560,13 @@ run_recovery() {
   local artifact_root="$1"
   final_recover_artifacts "$artifact_root"
 }
+mkdir -p "$fixture/empty-recovery"
+: >"$fixture/empty-recovery/inventory.json"
+run_recovery "$fixture/empty-recovery"
+[[ ! -e "$recovery_rsync_log" && ! -e "$recovery_log" ]] || {
+  echo 'recovery attempted SSH for an empty Terraform inventory' >&2
+  exit 1
+}
 run_recovery "$recovery_root"
 grep -Fq "BLOC_IMAGE='$FINAL_BLOC_IMAGE'" "$recovery_log" || { echo "recovery omitted BLOC_IMAGE" >&2; exit 1; }
 grep -Fq "MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE'" "$recovery_log" || { echo "recovery omitted MEMPOOL_IMAGE" >&2; exit 1; }

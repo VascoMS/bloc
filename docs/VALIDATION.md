@@ -240,6 +240,15 @@ The local 4/4 preflight at
 n4/B=512 slots with successful, consistent, deadline-met outcomes and effective
 combine/decode counts of four. Its total-slot p50 was `1,806.952 ms`; it is
 local-only validation, not AWS evidence.
+The first `2/2` AWS attempt (`bloc-ec2-i36-tr-n4-b512-w2-p1`) was rejected at
+Terraform apply because the account's Free plan excludes `c8i.xlarge`.
+Its phase is invalid, has no slot measurements, and is retained only as a
+diagnostic. Terraform destroyed 35 partial resources, and the phase cleanup
+document passed authenticated regional/IAM and empty-state validation. The
+`4/4` arm was not launched; the user paused this pilot. Available Free Tier
+eligible types in all three regions have at most two vCPUs, so a higher-worker
+comparison requires a separately completed account-plan change and renewed
+preflight before any retry.
 
 The deployable issue #33 contract is frozen at source
 `7d462dc58e6c6a2f763deeded120cd9891fecd63`, BLOC image

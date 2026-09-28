@@ -31,6 +31,9 @@
 - Do not introduce generated outputs into source directories unless the file is a committed interface artifact such as generated protobuf bindings already tracked by the repo.
 - Keep evaluator output, demo runs, and ad hoc experiment logs under ignored `results/` directories.
 - Treat local demo key material and cluster configs as prototype-only artifacts.
+- Use the result-root, privacy, freeze, and catalog procedure in
+  [WORKFLOWS.md](WORKFLOWS.md); do not move a cited retained artifact as routine
+  cleanup.
 
 ## Git Workflow
 

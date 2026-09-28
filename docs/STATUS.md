@@ -1,6 +1,6 @@
 # Status
 
-- Last reviewed: `2026-09-27`
+- Last reviewed: `2026-09-28`
 - Active milestone: `M5. Performance, Scaling, And Resource Evidence`
 - Latest completed milestone: `M4. Evaluation Readiness And Prototype Hardening`
 - Last known good source: `7d462dc58e6c6a2f763deeded120cd9891fecd63`
@@ -115,6 +115,12 @@ fresh authenticated regional/IAM absence checks passed, with empty Terraform
 state and 42 resources destroyed per arm; both 339-entry checksum manifests
 verify. These n7 rows remain separate from n4 and T3 evidence and do not
 support p99, n10, or a thesis-latency claim.
+Issue #38 established the storage convention before a proposed lower-batch
+parallelization campaign. The local catalog indexes historical locations and
+possible duplicate checksum manifests without moving bytes or reclassifying
+accepted, rejected, or diagnostic evidence. Future raw attempts, private
+bundles, and derived analysis follow the storage procedure in
+[WORKFLOWS.md](WORKFLOWS.md).
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -810,38 +816,42 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Preserve issue #35's complete local bounded-decode campaign and issues #36
+1. Use issue #38's result catalog and storage methodology when scoping the
+   lower-batch matched-worker campaign. Keep historical retained paths and
+   checksum manifests unchanged; any physical consolidation needs its own
+   verified migration.
+2. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts
-   as invalid diagnostics. Analyze the matched n4/n7 C8i comparisons before
-   proposing any n10, 1,000-observation, or p99 continuation; each needs
+   as invalid diagnostics. Keep matched n4/n7 C8i comparisons separate from
+   lower-batch historical rows; any n10, 1,000-observation, or p99 continuation needs
    separate authorization. Post issue #36's validation outcome only after the
    rejected GitHub publication receives explicit approval.
-2. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
+3. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as
    evidence for that architecture.
-3. Use only issue #33 source `7d462dc58e6c6a2f763deeded120cd9891fecd63`,
+4. Use only issue #33 source `7d462dc58e6c6a2f763deeded120cd9891fecd63`,
    its two recorded immutable image digests, and its three fresh BMax-512
    worker=2 bundle manifests. The earlier pre-fix image publication is
    superseded and must not be used for a campaign.
-4. Keep source-`95a3d039` BMax-128 and source-`e632b04` BMax-512 preliminary
+5. Keep source-`95a3d039` BMax-128 and source-`e632b04` BMax-512 preliminary
    rows labeled separately; never pool them into one latency distribution and
    do not publish p99 from any 30- or 100-observation cell.
-5. Retain the accepted `n=10,b=8/32/128` cells as eligible for later full
+6. Retain the accepted `n=10,b=8/32/128` cells as eligible for later full
    continuations, but keep the new worker-two B=512 rows separate. The n10/B=512
    cell is a negative performance boundary and does not qualify for a
    continuation.
-6. Keep issues #36/#37's separate n4/n7 AWS rows, issue #33's phase breakdown,
+7. Keep issues #36/#37's separate n4/n7 AWS rows, issue #33's phase breakdown,
    issue #34's local combine-worker curve, and issue #35's local decode campaign
    distinct. Neither pilot supports p99 or a 1,000-observation continuation.
-7. Leave issue #15 open and paused for resource collection. Do not admit its
+8. Leave issue #15 open and paused for resource collection. Do not admit its
    resource-phase rows, rejected attempts, or any older source/image results
    into issue #30's p99 distributions.
-8. Keep selective/hash-only ECHO, GossipSub, alternate RBC, and other protocol
+9. Keep selective/hash-only ECHO, GossipSub, alternate RBC, and other protocol
    changes outside this campaign so the architectural comparison remains
    attributable.
-9. Track granular work in the [BLOC Thesis Prototype GitHub
+10. Track granular work in the [BLOC Thesis Prototype GitHub
    Project](https://github.com/users/VascoMS/projects/1) while keeping this file
    limited to milestone state, major blockers, accepted evidence, and next
    actions.

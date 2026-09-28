@@ -807,3 +807,32 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: The narrow continuation tests whether the n4 direction persists at a larger committee while keeping cost, quota use, and attribution bounded.
 - Consequences: The accepted n7 arms remain preliminary and separate from n4/T3 evidence. They do not authorize n10, p99, a thesis-latency claim, or a full-size campaign.
 - Related files: `scripts/lib/final-campaign-contract.sh`, `bloc-node/internal/app/campaign_materialize.go`, `scripts/lib/campaign_artifacts.py`, `docs/VALIDATION.md`, `deploy/ec2/README.md`
+
+## 0035. Catalog retained result roots before physical consolidation
+
+- Date: 2026-09-28
+- Status: Accepted
+- Context: M5 evidence is spread across the main checkout, task worktrees,
+  and module-local ignored `results/` roots. Several directories are checksummed
+  and cited by exact path; some adjacent bundle directories contain operator
+  secrets. The existing generic naming rule was not enough to make historical
+  campaigns discoverable or distinguish raw evidence from analysis.
+- Options considered: move every historical directory into one shared store
+  immediately; add a read-only location catalog and prospective storage
+  convention; or store all raw results in a new remote service.
+- Decision: Keep cited historical bytes and paths intact. Add a deterministic
+  local catalog over all known roots, and use canonical raw, private, analysis,
+  and chart locations for new campaigns. A runner's `complete` status and a
+  catalog row never imply evidence acceptance. Physical migration, if needed,
+  is a separate verified operation.
+- Rationale: This provides discoverability before the lower-batch campaign
+  without invalidating checksum manifests, losing failed attempts, copying
+  secrets, or silently changing documentation references.
+- Consequences: The generated catalog is local and ignored; it records safe
+  metadata and potential duplicate manifest locations but does not verify
+  every file. Accepted evidence still requires the task-specific validators,
+  exact checksum verification, and issue/canonical-document decision. New
+  multi-arm comparisons cite each immutable raw arm from a separate analysis
+  root.
+- Related files: `scripts/results_catalog.py`, `docs/WORKFLOWS.md`,
+  `docs/VALIDATION.md`, `docs/DEVELOPMENT.md`, `deploy/ec2/README.md`

@@ -17,6 +17,26 @@ or a causal topology comparison.
 Charts are a reporting step after valid evidence exists. They are not a reason
 to run an experiment or a substitute for raw accepted artifacts.
 
+## Result Preservation And Catalog Semantics
+
+The storage procedure and path classes are in [WORKFLOWS.md](WORKFLOWS.md).
+An artifact's directory name, catalog row, or runner `status=complete` does not
+make it accepted evidence. Acceptance still requires the task's source and
+input provenance, every planned/terminal attempt, schema and outcome checks,
+phase/resource gates where applicable, and independently verified cleanup for
+cloud runs. Record accepted, rejected, and diagnostic conclusions in the issue
+and the matching section below; do not infer them from a directory name.
+
+For a frozen retained root, verify the relative-path checksum manifest from
+that root (`shasum -a 256 -c checksums.sha256` on macOS), record the manifest's
+own SHA-256, and keep derived charts outside the raw root. A cataloged
+checksum-manifest hash only identifies the manifest bytes; it does not prove
+that every referenced file still matches. Copied roots require independent
+verification at both locations before either can replace a cited path.
+Exclude private bundles and operator keys from public reports and shared
+archives. Preserve invalid and failed attempts as diagnostic evidence without
+counting them in successful latency distributions.
+
 Local `eval-suite` output is validation-only. It may establish execution,
 outcome retention, consistency, provenance, schema completeness, timing
 additivity, and chart-loader compatibility, but it must not support local

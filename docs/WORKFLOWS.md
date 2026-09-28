@@ -120,21 +120,76 @@ Low-level EC2 phase IDs may require the runner's `bloc-ec2-` IAM prefix. Those
 phase IDs are implementation identifiers beneath the canonical campaign and do
 not define a second human-facing campaign name.
 
-Store artifacts as:
+For new runs, use these ignored roots:
 
 ```text
-results/<environment>/<campaign-id>/
-  manifest.json
-  run_measurements.csv
-  n4/
-  n7/
-  comparison/
+results/local/<campaign-id>/              # local evaluator or benchmark evidence
+results/distributed/<campaign-id>/        # local multi-process/Compose evidence
+results/ec2/<phase-id>/                   # one exact VM/EC2 runner attempt or arm
+results/private/<campaign-id>/            # operator keys and private input bundles
+results/analysis/<campaign-id>/           # reports, comparisons, and source list
 results/charts/<campaign-id>/
+results/catalog/                          # generated local discovery index
 ```
 
-`<environment>` is `local`, `distributed`, or `ec2`. Node-count and scenario
-directories are children of one campaign. Link the canonical campaign root in
-reports rather than a temporary phase-staging directory.
+One logical campaign keeps one human-facing campaign ID. A runner-required
+`bloc-ec2-...` phase ID is a distinct immutable attempt/arm below `results/ec2/`;
+do not reuse it after a failure or retry. Give every arm a unique ID, and list
+its exact result root, role, source/image digests, bundle/corpus identity,
+configuration, schedule, and checksum-manifest digest in the comparison's
+`results/analysis/<campaign-id>/` report. Do not move or relabel the phase root
+after it is cited. Keep raw attempts, warmups, failures, cleanup proof, and
+measured rows together. Never combine rows from distinct source, machine,
+corpus, or worker contracts into one distribution.
+
+### Result lifecycle and evidence classes
+
+1. Before a run, choose the campaign and unique attempt IDs. Freeze source,
+   image/binary, public configuration, encrypted corpus, topology, hardware,
+   batch sizes, worker counts, seed, schedule, deadlines, and sample contract in
+   a manifest or campaign contract. Use the runner's exact output root.
+2. Write raw measurements and provenance only inside that attempt root. Keep
+   private operator secrets and deployable bundles under `results/private/`
+   with restricted permissions; retain only public identities and hashes in
+   reports. Existing private bundle paths are historical exceptions.
+3. Validate the complete artifact, including failed and timed-out attempts,
+   configured/effective workers when relevant, phase additivity, cleanup, and
+   source/bundle/image identity. Once accepted or rejected, remove only
+   disposable provider caches from the retained copy, create a relative-path
+   SHA-256 manifest, verify every listed file, and record the manifest digest.
+   A runner's `status=complete` means collection completed; it is not an
+   evidence acceptance decision.
+4. Freeze the retained raw root. Generate charts and analysis under
+   `results/analysis/<campaign-id>/` or `results/charts/<campaign-id>/`, citing
+   exact raw roots and hashes. Regeneration must not alter the frozen raw root.
+   Record the evidence decision in the owning issue and `docs/VALIDATION.md`.
+5. Refresh the local catalog. It is a discovery aid, not the evidence itself:
+
+   ```sh
+   python3 scripts/results_catalog.py \
+     --root active=results \
+     --root node=bloc-node/results \
+     --root bte=bte/btd-impl-main/results \
+     --root older=/path/to/another/checkout/results \
+     --output results/catalog
+   ```
+
+   `INDEX.md` is a local human-readable inventory, `catalog.json` maps root
+   labels to local paths, and `catalog.csv` is sortable by environment, issue,
+   source, status, and checksum-manifest hash. The tool
+   reads only public manifest/contract fields and filenames, does not copy raw
+   artifacts or secret values, and never treats `complete` as accepted. A
+   matching checksum-manifest hash signals possible duplicate locations, not
+   proof that both directory trees verify.
+
+Historical roots stay at their cited paths. The catalog includes legacy
+module-local results, archived worktree snapshot results, and other checkouts
+without renaming or deleting them.
+Do not consolidate a frozen artifact by an unverified copy or replace a cited
+path with a symlink. Any later physical migration needs its own inventory,
+source/destination checksum verification, reference update, and rollback path.
+The ignored catalog contains local absolute root paths and private-material
+flags; share sanitized reports rather than publishing the catalog itself.
 
 ## Operational Runbooks
 

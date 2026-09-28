@@ -31,6 +31,7 @@ Start here depending on what you need:
 - Validation commands and evidence model: [docs/VALIDATION.md](docs/VALIDATION.md)
 - Roadmap and milestone sequence: [docs/ROADMAP.md](docs/ROADMAP.md)
 - Developer process and workflow: [docs/WORKFLOWS.md](docs/WORKFLOWS.md)
+- Result storage, preservation, and cataloging: [docs/WORKFLOWS.md#experiment-and-result-naming](docs/WORKFLOWS.md#experiment-and-result-naming)
 - Local Compose operation: [deploy/docker-compose/README.md](deploy/docker-compose/README.md)
 - VM/EC2 operation and campaigns: [deploy/ec2/README.md](deploy/ec2/README.md)
 - Key design rationale: [docs/DECISIONS.md](docs/DECISIONS.md)

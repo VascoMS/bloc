@@ -4,6 +4,10 @@ This runbook owns VM/EC2 operation for the BLOC prototype: manual deployment,
 the A1 pilot, same-AZ and cross-AZ matrices, the three-region campaign, Merge +
 Plan attribution, IAM prerequisites, and cleanup. Evidence meaning and acceptance
 criteria remain canonical in [docs/VALIDATION.md](../../docs/VALIDATION.md).
+For result naming, raw-root immutability, private bundles, and the cross-worktree
+catalog, use [docs/WORKFLOWS.md](../../docs/WORKFLOWS.md#experiment-and-result-naming).
+Runner-created `results/ec2/<experiment-id>/` directories remain the exact raw
+attempt roots; a comparison report groups distinct arms without relocating them.
 
 AWS commands can allocate billable resources. Run real applies only with explicit
 authorization. All maintained campaign entry points are Bash 3.2-compatible and

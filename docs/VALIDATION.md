@@ -271,18 +271,15 @@ Never pool earlier T3, issue #36, or issue #37 rows into the final matrix.
 The 2026-10-03 read-only quota preflight found 16 Standard On-Demand vCPUs in
 each selected region. n10 on xlarge needs 18/12/12 vCPUs and n10 on 2xlarge
 needs 34/24/24, including the controller in US East. The request for
-40/32/32 was denied because the IAM user lacks
-`servicequotas:RequestServiceQuotaIncrease`; no AWS campaign resources were
-created. The repository deployer policy now includes that action on only the
-EC2 Standard On-Demand vCPU quota ARN; apply it to the live IAM policy or
-the quotas must be raised directly. The active `bloc` user cannot apply its
-own inline policy (`iam:PutUserPolicy` denied), so an AWS administrator must
-perform either action. After the quota-request action was applied live, AWS
-returned `DependencyAccessDeniedException` for Service Quotas service-linked
-role creation; no request was submitted. The repository policy now includes
-`iam:CreateServiceLinkedRole` limited to that role and service principal;
-an AWS administrator must apply this additional statement or raise the quotas
-directly. The clean frozen execution source is
+40/32/32 first failed for missing `servicequotas:RequestServiceQuotaIncrease`,
+then for missing Service Quotas service-linked-role creation. The active
+`bloc` user could not add its own IAM permissions. The repository deployer
+policy scopes both actions to the EC2 quota and Service Quotas role, and an
+AWS administrator applied them live. AWS then accepted 40/32/32 vCPU
+increase requests in US East, Ireland, and Frankfurt on 2026-10-03. Each
+returned `PENDING`; the last applied-quota check remained 16/16/16. Await
+actual quota changes before any C8i pilot allocation. The clean frozen
+execution source is
 `b718bedf836d1c38e391c9dd870ba9eb8f4f1880`. The pulled-back linux/amd64
 image digests are BLOC
 `sha256:6b106d900949229d62ba2d2b2879bb013c87d298723c06f9775b030f3cb49f46`

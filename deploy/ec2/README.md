@@ -343,20 +343,15 @@ deadline, and mode fixed across matched arms. A valid B8 `8/8` run can report
 six effective combine workers because only six Opt-2 sub-batches exist for
 the distinct-index eight-transaction corpus.
 
-Current quotas as of 2026-10-03 are 16 Standard On-Demand vCPUs per region;
-the n10 xlarge fleet needs 18/12/12 and the n10 2xlarge fleet needs 34/24/24
-in `us-east-1`/`eu-west-1`/`eu-central-1`, including the controller. The IAM
-user's quota increase request was denied for missing
-`servicequotas:RequestServiceQuotaIncrease`. The repository deployer policy
-now includes that action for only the Standard On-Demand EC2 vCPU quota in
-the three-region account. Once applied live, the request reached AWS but
-failed with `DependencyAccessDeniedException` because Service Quotas could not
-create its service-linked role. The policy template now also grants only
-`iam:CreateServiceLinkedRole` for `AWSServiceRoleForServiceQuotas` with
-`iam:AWSServiceName=servicequotas.amazonaws.com`. The active `bloc` user
-cannot update its own policy (`iam:PutUserPolicy` denied), so an AWS
-administrator must apply that statement or request the quotas directly. No
-issue #39 AWS phase has launched.
+The n10 xlarge fleet needs 18/12/12 Standard On-Demand vCPUs and the n10
+2xlarge fleet needs 34/24/24 in `us-east-1`/`eu-west-1`/`eu-central-1`,
+including the controller. The repository deployer policy scopes the quota
+request to EC2 Standard On-Demand vCPUs and service-linked-role creation to
+`AWSServiceRoleForServiceQuotas` with
+`iam:AWSServiceName=servicequotas.amazonaws.com`. After both actions were
+applied live, AWS accepted 40/32/32 vCPU increase requests on 2026-10-03.
+They returned `PENDING`, while applied quotas were still 16/16/16. No issue
+#39 AWS phase has launched.
 Before each live arm, verify approved quota, fixed-zone offerings, running/pending
 occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.

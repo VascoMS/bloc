@@ -273,7 +273,9 @@ each selected region. n10 on xlarge needs 18/12/12 vCPUs and n10 on 2xlarge
 needs 34/24/24, including the controller in US East. The request for
 40/32/32 was denied because the IAM user lacks
 `servicequotas:RequestServiceQuotaIncrease`; no AWS campaign resources were
-created. The clean frozen execution source is
+created. The repository deployer policy now includes that action on only the
+EC2 Standard On-Demand vCPU quota ARN; apply it to the live IAM policy or
+the quotas must be raised directly. The clean frozen execution source is
 `b718bedf836d1c38e391c9dd870ba9eb8f4f1880`. The pulled-back linux/amd64
 image digests are BLOC
 `sha256:6b106d900949229d62ba2d2b2879bb013c87d298723c06f9775b030f3cb49f46`

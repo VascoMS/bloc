@@ -347,9 +347,12 @@ Current quotas as of 2026-10-03 are 16 Standard On-Demand vCPUs per region;
 the n10 xlarge fleet needs 18/12/12 and the n10 2xlarge fleet needs 34/24/24
 in `us-east-1`/`eu-west-1`/`eu-central-1`, including the controller. The IAM
 user's quota increase request was denied for missing
-`servicequotas:RequestServiceQuotaIncrease`; no issue #39 AWS phase has
-launched. Before each live arm, verify approved quota, fixed-zone offerings,
-running/pending occupancy, image digests, a phase cost ceiling, and exact
+`servicequotas:RequestServiceQuotaIncrease`. The repository deployer policy
+now includes that action for only the Standard On-Demand EC2 vCPU quota in
+the three-region account; apply the same update to the live IAM policy before
+requesting the increases. No issue #39 AWS phase has launched. Before each
+live arm, verify approved quota, fixed-zone offerings, running/pending
+occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.
 Historical T3 and issue #36/#37 C8i rows remain separate.
 

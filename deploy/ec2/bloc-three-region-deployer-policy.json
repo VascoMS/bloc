@@ -148,9 +148,12 @@
       "Resource": "*"
     },
     {
-      "Sid": "ReadEC2OnDemandVCPUQuotaAllRegions",
+      "Sid": "ReadAndRequestEC2OnDemandVCPUQuotaAllRegions",
       "Effect": "Allow",
-      "Action": "servicequotas:GetServiceQuota",
+      "Action": [
+        "servicequotas:GetServiceQuota",
+        "servicequotas:RequestServiceQuotaIncrease"
+      ],
       "Resource": "arn:aws:servicequotas:*:632783683536:ec2/L-1216C47A"
     },
     {

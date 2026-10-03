@@ -157,6 +157,17 @@
       "Resource": "arn:aws:servicequotas:*:632783683536:ec2/L-1216C47A"
     },
     {
+      "Sid": "CreateOnlyServiceQuotasLinkedRole",
+      "Effect": "Allow",
+      "Action": "iam:CreateServiceLinkedRole",
+      "Resource": "arn:aws:iam::632783683536:role/aws-service-role/servicequotas.amazonaws.com/AWSServiceRoleForServiceQuotas",
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": "servicequotas.amazonaws.com"
+        }
+      }
+    },
+    {
       "Sid": "ReadAWSPriceListForAssessment",
       "Effect": "Allow",
       "Action": [

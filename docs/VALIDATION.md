@@ -277,7 +277,12 @@ created. The repository deployer policy now includes that action on only the
 EC2 Standard On-Demand vCPU quota ARN; apply it to the live IAM policy or
 the quotas must be raised directly. The active `bloc` user cannot apply its
 own inline policy (`iam:PutUserPolicy` denied), so an AWS administrator must
-perform either action. The clean frozen execution source is
+perform either action. After the quota-request action was applied live, AWS
+returned `DependencyAccessDeniedException` for Service Quotas service-linked
+role creation; no request was submitted. The repository policy now includes
+`iam:CreateServiceLinkedRole` limited to that role and service principal;
+an AWS administrator must apply this additional statement or raise the quotas
+directly. The clean frozen execution source is
 `b718bedf836d1c38e391c9dd870ba9eb8f4f1880`. The pulled-back linux/amd64
 image digests are BLOC
 `sha256:6b106d900949229d62ba2d2b2879bb013c87d298723c06f9775b030f3cb49f46`

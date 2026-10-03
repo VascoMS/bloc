@@ -349,10 +349,14 @@ in `us-east-1`/`eu-west-1`/`eu-central-1`, including the controller. The IAM
 user's quota increase request was denied for missing
 `servicequotas:RequestServiceQuotaIncrease`. The repository deployer policy
 now includes that action for only the Standard On-Demand EC2 vCPU quota in
-the three-region account; apply the same update to the live IAM policy before
-requesting the increases. The active `bloc` user cannot apply its own inline
-policy (`iam:PutUserPolicy` denied), so an AWS administrator must make the
-change or request the quotas directly. No issue #39 AWS phase has launched.
+the three-region account. Once applied live, the request reached AWS but
+failed with `DependencyAccessDeniedException` because Service Quotas could not
+create its service-linked role. The policy template now also grants only
+`iam:CreateServiceLinkedRole` for `AWSServiceRoleForServiceQuotas` with
+`iam:AWSServiceName=servicequotas.amazonaws.com`. The active `bloc` user
+cannot update its own policy (`iam:PutUserPolicy` denied), so an AWS
+administrator must apply that statement or request the quotas directly. No
+issue #39 AWS phase has launched.
 Before each live arm, verify approved quota, fixed-zone offerings, running/pending
 occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.

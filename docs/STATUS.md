@@ -135,12 +135,13 @@ independently verified private n10/BMax512 bundles for matched 4/4 and 8/8
 workers. All three sizing-arm commands passed side-effect-free validation.
 Read-only quota preflight on 2026-10-03 found 16 Standard On-Demand vCPUs in
 each region, below the 34/24/24 needed for n10 on `c8i.2xlarge` plus the
-controller. The attempt to request 40/32/32 was denied because the IAM user
-lacks `servicequotas:RequestServiceQuotaIncrease`. This is the current live
-pilot blocker. The repository deployer policy now includes the narrowly scoped
-action, but the live IAM identity still lacked it at the last request. It
-cannot add its own inline policy (`iam:PutUserPolicy` denied), so an AWS
-administrator must apply the action or raise the quotas directly.
+controller. After the quota-request action was applied live, AWS reached the
+request but denied creation of its required Service Quotas service-linked
+role (`DependencyAccessDeniedException`). No quota request was submitted.
+The repository deployer policy now includes the narrowly scoped role-creation
+action. The active IAM identity cannot update its own policy
+(`iam:PutUserPolicy` denied), so an AWS administrator must apply that statement
+or raise the quotas directly.
 Existing n4/n7 results remain historical and separate.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
@@ -837,9 +838,11 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Have an AWS administrator apply the updated three-region deployer policy
-   or raise issue #39's 40/32/32 Standard On-Demand vCPU quotas directly, then
-   recheck quotas, offering, occupancy, image availability, and cost before the
+1. Have an AWS administrator apply the new Service Quotas service-linked-role
+   statement from the updated three-region deployer policy or raise issue
+   #39's 40/32/32 Standard On-Demand vCPU quotas directly. Submit or verify
+   the requests, then recheck quotas, offering, occupancy, image availability,
+   and cost before the
    n10/B=512 three-arm sizing pilot. Use frozen source
    `b718bed` and its verified image/bundle pair for the pilot. Choose one
    measured size and worker setting for the complete 12-cell three-region

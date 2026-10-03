@@ -350,8 +350,10 @@ user's quota increase request was denied for missing
 `servicequotas:RequestServiceQuotaIncrease`. The repository deployer policy
 now includes that action for only the Standard On-Demand EC2 vCPU quota in
 the three-region account; apply the same update to the live IAM policy before
-requesting the increases. No issue #39 AWS phase has launched. Before each
-live arm, verify approved quota, fixed-zone offerings, running/pending
+requesting the increases. The active `bloc` user cannot apply its own inline
+policy (`iam:PutUserPolicy` denied), so an AWS administrator must make the
+change or request the quotas directly. No issue #39 AWS phase has launched.
+Before each live arm, verify approved quota, fixed-zone offerings, running/pending
 occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.
 Historical T3 and issue #36/#37 C8i rows remain separate.

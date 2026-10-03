@@ -138,8 +138,10 @@ each region, below the 34/24/24 needed for n10 on `c8i.2xlarge` plus the
 controller. The attempt to request 40/32/32 was denied because the IAM user
 lacks `servicequotas:RequestServiceQuotaIncrease`. This is the current live
 pilot blocker. The repository deployer policy now includes the narrowly scoped
-action, but the live IAM identity still lacked it at the last request. Existing
-n4/n7 results remain historical and separate.
+action, but the live IAM identity still lacked it at the last request. It
+cannot add its own inline policy (`iam:PutUserPolicy` denied), so an AWS
+administrator must apply the action or raise the quotas directly.
+Existing n4/n7 results remain historical and separate.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -835,10 +837,10 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Apply the updated three-region deployer policy or obtain issue #39's
-   40/32/32 Standard On-Demand vCPU quotas directly, then recheck quotas,
-   offering, occupancy, image availability,
-   and cost before the n10/B=512 three-arm sizing pilot. Use frozen source
+1. Have an AWS administrator apply the updated three-region deployer policy
+   or raise issue #39's 40/32/32 Standard On-Demand vCPU quotas directly, then
+   recheck quotas, offering, occupancy, image availability, and cost before the
+   n10/B=512 three-arm sizing pilot. Use frozen source
    `b718bed` and its verified image/bundle pair for the pilot. Choose one
    measured size and worker setting for the complete 12-cell three-region
    matrix. Use issue #38's result catalog and storage methodology; keep

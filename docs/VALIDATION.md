@@ -273,10 +273,22 @@ each selected region. n10 on xlarge needs 18/12/12 vCPUs and n10 on 2xlarge
 needs 34/24/24, including the controller in US East. The request for
 40/32/32 was denied because the IAM user lacks
 `servicequotas:RequestServiceQuotaIncrease`; no AWS campaign resources were
-created. Recheck quotas, fixed-zone offerings, active occupancy, exact image
-availability, cost ceiling, and source/bundle provenance immediately before
-any live phase. The code-only preflight and old C8i arms are not new latency
-evidence.
+created. The clean frozen execution source is
+`b718bedf836d1c38e391c9dd870ba9eb8f4f1880`. The pulled-back linux/amd64
+image digests are BLOC
+`sha256:6b106d900949229d62ba2d2b2879bb013c87d298723c06f9775b030f3cb49f46`
+and mempool
+`sha256:d4ff3369545e71d8f81bfe6260e32afac81d8a4118ca419d79e7870994497866`.
+The ignored private `results/private/m5-three-region-bte-20261003t123838z/n10-bmax512/`
+bundles were independently verified for `w4` and `w8`; their manifest SHA-256
+values are respectively
+`fc7af6e0dd21b38d2cce3bee69382914b6f73e92eb0f00b5f69673ae4b5d0ff9`
+and `74ac7707701ae554e8c55761259a0189c567782dde10d125cb4c195e5291be93`.
+All three `extension-pilot` arm commands passed side-effect-free
+`--validate-only` checks against those inputs. Recheck quotas, fixed-zone
+offerings, active occupancy, exact image availability, cost ceiling, and
+source/bundle provenance immediately before any live phase. The code-only
+preflight and old C8i arms are not new latency evidence.
 
 Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
 matched-worker comparison using `2/2` and `4/4`. Each arm retains five

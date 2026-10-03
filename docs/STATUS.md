@@ -129,7 +129,10 @@ Terraform, and artifact contracts now admit these C8i shapes. Focused
 runner/artifact/materializer tests, the normal `bloc-node` suite, campaign
 runner portability, Terraform validation, and `git diff --check` pass. The
 complete `bloc-node` race suite remains user-waived. No issue #39 measurement
-or AWS instance has launched.
+or AWS instance has launched. Clean source `b718bedf836d1c38e391c9dd870ba9eb8f4f1880`
+is frozen with digest-addressed linux/amd64 BLOC and mempool images and two
+independently verified private n10/BMax512 bundles for matched 4/4 and 8/8
+workers. All three sizing-arm commands passed side-effect-free validation.
 Read-only quota preflight on 2026-10-03 found 16 Standard On-Demand vCPUs in
 each region, below the 34/24/24 needed for n10 on `c8i.2xlarge` plus the
 controller. The attempt to request 40/32/32 was denied because the IAM user
@@ -830,11 +833,13 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Freeze issue #39's validated C8i source, image pair, and matched-worker
-   bundles, then run the n10/B=512 three-arm sizing pilot after quota,
-   offering, occupancy, and cost checks pass. Choose one measured size and
-   worker setting for the complete 12-cell three-region matrix. Use issue #38's
-   result catalog and storage methodology; keep historical artifacts unchanged.
+1. Obtain issue #39's 40/32/32 Standard On-Demand vCPU quotas or permission to
+   request them, then recheck quotas, offering, occupancy, image availability,
+   and cost before the n10/B=512 three-arm sizing pilot. Use frozen source
+   `b718bed` and its verified image/bundle pair for the pilot. Choose one
+   measured size and worker setting for the complete 12-cell three-region
+   matrix. Use issue #38's result catalog and storage methodology; keep
+   historical artifacts unchanged.
 2. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts

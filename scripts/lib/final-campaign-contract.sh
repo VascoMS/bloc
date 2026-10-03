@@ -10,7 +10,7 @@ Usage: run-final-campaign.sh --topology same-az|three-region
   [--batch-size 8|32|128|512]
   [--max-combine-workers 1..64]
   [--max-decode-workers 1..64]
-  [--operator-instance-type t3.small|c8i.xlarge]
+  [--operator-instance-type t3.small|c8i.xlarge|c8i.2xlarge]
   [--stream-mode fresh|persistent|persistent-lanes]
   [--acs-trace-schema bloc-acs-trace/v1|bloc-acs-trace/v2|bloc-acs-trace/v3]
   [--validate-only | --execute-live]
@@ -98,7 +98,9 @@ final_validate_campaign_contract() {
       ;;
     latency)
       [[ -z "$FINAL_BATCH_SIZE" ]] || final_die "batch size is supported only for extension phases" || return
-      [[ "$FINAL_NODE_COUNT" == 4 || "$FINAL_NODE_COUNT" == 7 ]] || final_die "latency is restricted to the n=4/n=7 primary matrix" || return
+      [[ "$FINAL_NODE_COUNT" == 4 || "$FINAL_NODE_COUNT" == 7 ||
+         ( "$FINAL_NODE_COUNT" == 10 && "$FINAL_TOPOLOGY" == three-region && "$FINAL_OPERATOR_INSTANCE_TYPE" == c8i.* ) ]] ||
+        final_die "latency is restricted to n4/n7 or the n10 three-region C8i matrix" || return
       FINAL_WARMUPS=10 FINAL_REPETITIONS=1000 FINAL_BLOCKS=10 FINAL_SAMPLER=off
       ;;
     resource)
@@ -109,8 +111,9 @@ final_validate_campaign_contract() {
     extension-pilot|extension-full|extension-boundary)
       [[ "$FINAL_BATCH_SIZE" == 8 || "$FINAL_BATCH_SIZE" == 32 || "$FINAL_BATCH_SIZE" == 128 || "$FINAL_BATCH_SIZE" == 512 ]] ||
         final_die "extension phase requires batch size 8, 32, 128, or 512" || return
-      [[ "$FINAL_NODE_COUNT" == 10 || "$FINAL_BATCH_SIZE" == 512 ]] ||
-        final_die "extension cells require n=10 or batch size 512" || return
+      [[ "$FINAL_NODE_COUNT" == 10 || "$FINAL_BATCH_SIZE" == 512 ||
+         ( "$FINAL_TOPOLOGY" == three-region && "$FINAL_OPERATOR_INSTANCE_TYPE" == c8i.* ) ]] ||
+        final_die "extension cells require n=10, batch size 512, or three-region C8i" || return
       [[ "$FINAL_STREAM_MODE" == persistent-lanes && -z "$FINAL_ACS_TRACE_SCHEMA" ]] ||
         final_die "extension phases require trace-off persistent-lanes" || return
       FINAL_BATCHES="$FINAL_BATCH_SIZE" FINAL_SAMPLER=off
@@ -132,15 +135,22 @@ final_validate_campaign_contract() {
   esac
   case "$FINAL_OPERATOR_INSTANCE_TYPE" in
     t3.small) ;;
-    c8i.xlarge)
-      [[ "$FINAL_TOPOLOGY" == three-region && "$FINAL_PHASE" == extension-pilot &&
-         ( "$FINAL_NODE_COUNT" == 4 || "$FINAL_NODE_COUNT" == 7 ) && "$FINAL_BATCH_SIZE" == 512 &&
-         "$FINAL_MAX_COMBINE_WORKERS" == "$FINAL_MAX_DECODE_WORKERS" &&
-         ( "$FINAL_MAX_COMBINE_WORKERS" == 2 || "$FINAL_MAX_COMBINE_WORKERS" == 4 ) ]] ||
-        final_die "c8i.xlarge is restricted to n4/n7 B=512 three-region worker 2/2 or 4/4 extension pilots" || return
+    c8i.xlarge|c8i.2xlarge)
+      [[ "$FINAL_TOPOLOGY" == three-region &&
+         ( "$FINAL_PHASE" == latency || "$FINAL_PHASE" == extension-pilot || "$FINAL_PHASE" == extension-full || "$FINAL_PHASE" == extension-boundary ) &&
+         "$FINAL_STREAM_MODE" == persistent-lanes && -z "$FINAL_ACS_TRACE_SCHEMA" &&
+         "$FINAL_MAX_COMBINE_WORKERS" == "$FINAL_MAX_DECODE_WORKERS" ]] ||
+        final_die "C8i requires a three-region trace-off latency or extension phase with matched workers" || return
+      if [[ "$FINAL_OPERATOR_INSTANCE_TYPE" == c8i.xlarge ]]; then
+        [[ "$FINAL_MAX_COMBINE_WORKERS" == 2 || "$FINAL_MAX_COMBINE_WORKERS" == 4 ]] ||
+          final_die "c8i.xlarge requires matched worker counts 2/2 or 4/4" || return
+      else
+        [[ "$FINAL_MAX_COMBINE_WORKERS" == 4 || "$FINAL_MAX_COMBINE_WORKERS" == 8 ]] ||
+          final_die "c8i.2xlarge requires matched worker counts 4/4 or 8/8" || return
+      fi
       expected_workers="$FINAL_MAX_COMBINE_WORKERS"
       ;;
-    *) final_die "operator instance type must be t3.small or c8i.xlarge"; return ;;
+    *) final_die "operator instance type must be t3.small, c8i.xlarge, or c8i.2xlarge"; return ;;
   esac
   [[ -f "$manifest" ]] || final_die "bundle manifest is missing" || return
   [[ -f "$identity" ]] || final_die "bundle identity is missing" || return

@@ -1,6 +1,6 @@
 # Status
 
-- Last reviewed: `2026-09-28`
+- Last reviewed: `2026-10-03`
 - Active milestone: `M5. Performance, Scaling, And Resource Evidence`
 - Latest completed milestone: `M4. Evaluation Readiness And Prototype Hardening`
 - Last known good source: `7d462dc58e6c6a2f763deeded120cd9891fecd63`
@@ -121,6 +121,20 @@ possible duplicate checksum manifests without moving bytes or reclassifying
 accepted, rejected, or diagnostic evidence. Future raw attempts, private
 bundles, and derived analysis follow the storage procedure in
 [WORKFLOWS.md](WORKFLOWS.md).
+Issue #39 is the user-authorized next C8i three-region development campaign:
+compare n10/B=512 at `c8i.xlarge` 4/4 and `c8i.2xlarge` 4/4 and 8/8 using
+one frozen source and image pair, then select an instance size and worker
+setting for the n4/n7/n10 × B8/32/128/512 matrix. The runner, materializer,
+Terraform, and artifact contracts now admit these C8i shapes. Focused
+runner/artifact/materializer tests, the normal `bloc-node` suite, campaign
+runner portability, Terraform validation, and `git diff --check` pass. The
+complete `bloc-node` race suite remains user-waived. No issue #39 measurement
+or AWS instance has launched.
+Read-only quota preflight on 2026-10-03 found 16 Standard On-Demand vCPUs in
+each region, below the 34/24/24 needed for n10 on `c8i.2xlarge` plus the
+controller. The attempt to request 40/32/32 was denied because the IAM user
+lacks `servicequotas:RequestServiceQuotaIncrease`. This is the current live
+pilot blocker; existing n4/n7 results remain historical and separate.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -816,25 +830,27 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Use issue #38's result catalog and storage methodology when scoping the
-   lower-batch matched-worker campaign. Keep historical retained paths and
-   checksum manifests unchanged; any physical consolidation needs its own
-   verified migration.
+1. Freeze issue #39's validated C8i source, image pair, and matched-worker
+   bundles, then run the n10/B=512 three-arm sizing pilot after quota,
+   offering, occupancy, and cost checks pass. Choose one measured size and
+   worker setting for the complete 12-cell three-region matrix. Use issue #38's
+   result catalog and storage methodology; keep historical artifacts unchanged.
 2. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts
    as invalid diagnostics. Keep matched n4/n7 C8i comparisons separate from
-   lower-batch historical rows; any n10, 1,000-observation, or p99 continuation needs
-   separate authorization. Post issue #36's validation outcome only after the
+   lower-batch historical rows; issue #39 owns the now-authorized n10 and
+   subsequent full-matrix scope. Post issue #36's validation outcome only after the
    rejected GitHub publication receives explicit approval.
 3. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as
    evidence for that architecture.
-4. Use only issue #33 source `7d462dc58e6c6a2f763deeded120cd9891fecd63`,
-   its two recorded immutable image digests, and its three fresh BMax-512
-   worker=2 bundle manifests. The earlier pre-fix image publication is
-   superseded and must not be used for a campaign.
+4. Keep issue #33 source `7d462dc58e6c6a2f763deeded120cd9891fecd63`,
+   its recorded image digests, and its three BMax-512 worker-two bundles bound
+   to that historical campaign. Issue #39 requires a newly frozen source,
+   image pair, and matched-worker bundles; do not reuse the pre-fix image or
+   relabel older artifacts as issue #39 evidence.
 5. Keep source-`95a3d039` BMax-128 and source-`e632b04` BMax-512 preliminary
    rows labeled separately; never pool them into one latency distribution and
    do not publish p99 from any 30- or 100-observation cell.
@@ -844,7 +860,8 @@ release-candidate configuration contract are defined in
    continuation.
 7. Keep issues #36/#37's separate n4/n7 AWS rows, issue #33's phase breakdown,
    issue #34's local combine-worker curve, and issue #35's local decode campaign
-   distinct. Neither pilot supports p99 or a 1,000-observation continuation.
+   distinct. Neither old pilot supports p99; issue #39's full cells need their
+   own qualifying 1,000-observation evidence.
 8. Leave issue #15 open and paused for resource collection. Do not admit its
    resource-phase rows, rejected attempts, or any older source/image results
    into issue #30's p99 distributions.

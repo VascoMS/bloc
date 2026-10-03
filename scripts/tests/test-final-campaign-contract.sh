@@ -80,6 +80,15 @@ printf '%s\n' '{"limits":{"max_combine_workers":4,"max_decode_workers":4}}' >"$f
 for root in n7-b512 n10-b512; do
   printf '%s\n' '{"limits":{"max_combine_workers":2,"max_decode_workers":1}}' >"$fixture/$root/cluster-identity.json"
 done
+for specification in 'n4-b128-4 4 3 128 4' 'n7-b128-4 7 5 128 4' 'n10-b128-4 10 7 128 4' \
+  'n10-b512-4 10 7 512 4' 'n10-b512-8 10 7 512 8'; do
+  read -r root nodes threshold bmax workers <<<"$specification"
+  mkdir -p "$fixture/$root"
+  printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":%d,"threshold":%d,"bmax":%d,"max_combine_workers":%d,"max_decode_workers":%d}\n' \
+    "$source_sha" "$bloc_image" "$mempool_image" "$nodes" "$threshold" "$bmax" "$workers" "$workers" >"$fixture/$root/bundle-manifest.json"
+  printf '{"limits":{"max_combine_workers":%d,"max_decode_workers":%d}}\n' \
+    "$workers" "$workers" >"$fixture/$root/cluster-identity.json"
+done
 
 call_log="$fixture/calls.log"
 : >"$call_log"
@@ -173,7 +182,7 @@ for workers in 2 4; do
 done
 expect_failure "$runner" --topology same-az --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512-2" --node-count 7 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
-expect_failure "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n7-b512-2" --node-count 7 "${common_args[@]}" \
+expect_success "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n7-b512-2" --node-count 7 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 2 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n7-b512-4" --node-count 7 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
@@ -181,8 +190,27 @@ expect_failure "$runner" --topology three-region --phase extension-pilot --batch
   --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --validate-only
 expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 2 --operator-instance-type c8i.xlarge --validate-only
-expect_failure "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \
+expect_success "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \
   --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --operator-instance-type c8i.xlarge --validate-only
+for nodes in 4 7 10; do
+  expect_success "$runner" --topology three-region --phase latency --bundle-root "$fixture/n${nodes}-b128-4" --node-count "$nodes" "${common_args[@]}" \
+    --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --operator-instance-type c8i.xlarge --validate-only
+  grep -Fq 'batches=8,32,128' "$fixture/stdout"
+done
+expect_success "$runner" --topology three-region --phase extension-pilot --batch-size 8 --bundle-root "$fixture/n4-b128-4" --node-count 4 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --operator-instance-type c8i.xlarge --validate-only
+expect_success "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n4-b512-4" --node-count 4 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 4 --operator-instance-type c8i.xlarge --validate-only
+for workers in 4 8; do
+  expect_success "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n10-b512-$workers" --node-count 10 "${common_args[@]}" \
+    --stream-mode persistent-lanes --max-combine-workers "$workers" --max-decode-workers "$workers" --operator-instance-type c8i.2xlarge --validate-only
+done
+expect_success "$runner" --topology three-region --phase extension-full --batch-size 512 --bundle-root "$fixture/n10-b512-8" --node-count 10 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 8 --max-decode-workers 8 --operator-instance-type c8i.2xlarge --validate-only
+expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n10-b512-8" --node-count 10 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 8 --max-decode-workers 8 --operator-instance-type c8i.xlarge --validate-only
+expect_failure "$runner" --topology three-region --phase extension-pilot --batch-size 512 --bundle-root "$fixture/n10-b512-4" --node-count 10 "${common_args[@]}" \
+  --stream-mode persistent-lanes --max-combine-workers 4 --max-decode-workers 2 --operator-instance-type c8i.2xlarge --validate-only
 expect_success "$runner" --topology same-az --phase extension-full --batch-size 128 --bundle-root "$fixture/n10" --node-count 10 "${common_args[@]}" \
   --stream-mode persistent-lanes --validate-only
 grep -Fq 'warmups=10 repetitions=1000 blocks=10 sampler=off batches=128 seed=20260621 deadline=12s' "$fixture/stdout"

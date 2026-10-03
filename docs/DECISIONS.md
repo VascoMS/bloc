@@ -836,3 +836,14 @@ Use this file for major architecture, protocol, and workflow decisions.
   root.
 - Related files: `scripts/results_catalog.py`, `docs/WORKFLOWS.md`,
   `docs/VALIDATION.md`, `docs/DEVELOPMENT.md`, `deploy/ec2/README.md`
+
+## 0036. Size the final parallelization matrix with a matched n10 C8i pilot
+
+- Date: 2026-10-03
+- Status: Accepted
+- Context: Issues #36/#37 show preliminary B=512 gains from matched `4/4` workers on four-vCPU operators, but do not establish n10 feasibility, lower-batch behavior, or whether `8/8` helps on eight vCPUs. The user selected a single frozen, presentable C8i matrix covering all 12 n/B cells.
+- Options considered: assume eight workers help from local benchmarks; run all cells on xlarge without a sizing check; or compare n10/B=512 xlarge `4/4`, 2xlarge `4/4`, and 2xlarge `8/8` first.
+- Decision: Use the three-arm n10/B=512 pilot to select one instance size and matched worker setting. Extend the existing runner, materializer, Terraform, and retained-artifact contracts for all n4/n7/n10 × B8/32/128/512 C8i cells while preserving historical T3 and earlier C8i acceptance. Freeze one clean source/image pair before sizing and retain it with the selected setup for the final matrix, with 1,000 observations per qualifying cell.
+- Rationale: The two `4/4` arms isolate instance size and the two 2xlarge arms isolate worker count. This establishes the hardware and worker choice on the hardest intended cell before spending on the full matrix. Eight vCPUs are four physical cores on 2xlarge, so any benefit is empirical rather than an eight-core assumption.
+- Consequences: The new n10 shape requires regional quota increases before launch; 2026-10-03 limits remain 16/16/16 vCPUs and the quota-request action was denied. Each AWS arm needs a current cost/offerings/occupancy preflight and verified cleanup. Thirty-observation pilots cannot support p99; historical source revisions remain separate.
+- Related files: `scripts/lib/final-campaign-contract.sh`, `scripts/lib/campaign_artifacts.py`, `bloc-node/internal/app/campaign_materialize.go`, `deploy/ec2/terraform-three-region/variables.tf`, `docs/VALIDATION.md`, `deploy/ec2/README.md`

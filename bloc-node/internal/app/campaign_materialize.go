@@ -152,14 +152,19 @@ func validateCampaignInventoryPlacement(topology string, controller *ec2Inventor
 		return fmt.Errorf("campaign controller must use t3.small")
 	}
 	operatorInstanceType := "t3.small"
-	if len(nodes) > 0 && nodes[0].InstanceType == "c8i.xlarge" {
+	if len(nodes) > 0 && (nodes[0].InstanceType == "c8i.xlarge" || nodes[0].InstanceType == "c8i.2xlarge") {
 		workers := bundle.Manifest.MaxCombineWorkers
-		if topology != "T2-three-region" || (len(nodes) != 4 && len(nodes) != 7) || bundle.Identity.BMax != 512 ||
-			(workers != 2 && workers != 4) || bundle.Manifest.MaxDecodeWorkers != workers ||
+		instanceType := nodes[0].InstanceType
+		allowedWorkers := (instanceType == "c8i.xlarge" && (workers == 2 || workers == 4)) ||
+			(instanceType == "c8i.2xlarge" && (workers == 4 || workers == 8))
+		if topology != "T2-three-region" ||
+			(len(nodes) != 4 && len(nodes) != 7 && len(nodes) != 10) ||
+			(bundle.Identity.BMax != 128 && bundle.Identity.BMax != 512) || !allowedWorkers ||
+			bundle.Manifest.MaxDecodeWorkers != workers ||
 			bundle.Identity.Limits.MaxCombineWorkers != workers || bundle.Identity.Limits.MaxDecodeWorkers != workers {
-			return fmt.Errorf("c8i.xlarge operators require an n4/n7 BMax-512 matched-worker three-region pilot")
+			return fmt.Errorf("%s operators require an n4/n7/n10 BMax-128/512 matched-worker three-region campaign", instanceType)
 		}
-		operatorInstanceType = "c8i.xlarge"
+		operatorInstanceType = instanceType
 	}
 	for _, node := range nodes {
 		if node.InstanceType != operatorInstanceType {

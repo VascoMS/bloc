@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import os
 import re
 import statistics
@@ -938,7 +939,12 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         raise ValueError(f"unsupported final phase {expected_phase}")
     if expected_phase.startswith("extension-") and (stream_mode != "persistent-lanes" or trace_schema):
         raise ValueError(f"{manifest_path}: extension phase requires trace-off persistent-lanes")
+    operator_instance_type = manifest.get("operator_instance_type", "t3.small")
+    if operator_instance_type not in {"t3.small", "c8i.xlarge", "c8i.2xlarge"}:
+        raise ValueError(f"{manifest_path}: operator instance type is invalid")
     allowed_nodes, required_batches, warmups, repetitions, blocks, sampler = schedules[expected_phase]
+    if operator_instance_type.startswith("c8i.") and expected_phase == "latency":
+        allowed_nodes = {4, 7, 10}
     nodes = int(manifest.get("node_count", 0))
     if nodes not in allowed_nodes:
         raise ValueError(f"{manifest_path}: node count is invalid")
@@ -950,17 +956,15 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         not isinstance(batches, list)
         or len(batches) != 1
         or batches[0] not in {8, 32, 128, 512}
-        or (nodes != 10 and batches[0] != 512)
+        or (nodes != 10 and batches[0] != 512 and not operator_instance_type.startswith("c8i."))
     ):
         raise ValueError(f"{manifest_path}: extension batch schedule is invalid")
-    operator_instance_type = manifest.get("operator_instance_type", "t3.small")
-    if operator_instance_type not in {"t3.small", "c8i.xlarge"}:
-        raise ValueError(f"{manifest_path}: operator instance type is invalid")
-    if operator_instance_type == "c8i.xlarge" and (
-        expected_topology != "three-region" or expected_phase != "extension-pilot"
-        or nodes not in {4, 7} or batches != [512]
+    if operator_instance_type.startswith("c8i.") and (
+        expected_topology != "three-region"
+        or expected_phase not in {"latency", "extension-pilot", "extension-full", "extension-boundary"}
+        or stream_mode != "persistent-lanes" or trace_schema
     ):
-        raise ValueError(f"{manifest_path}: c8i.xlarge is restricted to n4/n7 B=512 three-region pilots")
+        raise ValueError(f"{manifest_path}: C8i requires a three-region trace-off latency or extension phase")
     if trace_schema == "bloc-acs-trace/v3" and (
         expected_topology != "three-region"
         or expected_phase != "latency"
@@ -1001,10 +1005,11 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         return value
 
     expected_decode_workers = decode_workers_value(manifest, manifest_path)
-    if operator_instance_type == "c8i.xlarge":
+    if operator_instance_type.startswith("c8i."):
         configured_combine_workers = manifest.get("max_combine_workers")
-        if type(configured_combine_workers) is not int or configured_combine_workers not in {2, 4} or expected_decode_workers != configured_combine_workers:
-            raise ValueError(f"{manifest_path}: c8i.xlarge requires matched worker counts 2/2 or 4/4")
+        allowed_workers = {"c8i.xlarge": {2, 4}, "c8i.2xlarge": {4, 8}}[operator_instance_type]
+        if type(configured_combine_workers) is not int or configured_combine_workers not in allowed_workers or expected_decode_workers != configured_combine_workers:
+            raise ValueError(f"{manifest_path}: {operator_instance_type} requires matched worker counts {sorted(allowed_workers)}")
         expected_combine_workers = configured_combine_workers
 
     def require_combine_workers(payload, path, *, nested=False):
@@ -1083,9 +1088,9 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     placement = inventory.get("nodes", [])
     if len(placement) != nodes or {int(node["id"]) for node in placement} != set(range(nodes)):
         raise ValueError(f"{phase_root}: placement is incomplete")
-    deployment_vcpus = {"t3.small": 2, "c8i.xlarge": 4}
+    deployment_vcpus = {"t3.small": 2, "c8i.xlarge": 4, "c8i.2xlarge": 8}
     controller = inventory.get("controller")
-    if operator_instance_type == "c8i.xlarge" and (
+    if operator_instance_type.startswith("c8i.") and (
         not isinstance(controller, dict) or controller.get("instance_type") != "t3.small"
         or controller.get("region") != "us-east-1"
     ):
@@ -1102,6 +1107,17 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         if any(node["region"] != regions[int(node["id"]) % 3] for node in placement):
             raise ValueError(f"{phase_root}: three-region placement is invalid")
     run_vcpus = min(node_vcpus.values())
+
+    def valid_effective_combine_workers(effective, selected_ciphertexts, vcpus, success):
+        if not success:
+            return 0 <= effective <= min(expected_combine_workers, vcpus)
+        if selected_ciphertexts <= 0:
+            return False
+        # Opt-2 creates at least ceil(2*sqrt(B)) nonempty sub-batches and at
+        # most B. Repeated puncture indexes can raise the sub-batch count.
+        minimum = min(expected_combine_workers, math.ceil(2 * math.sqrt(selected_ciphertexts)), vcpus)
+        maximum = min(expected_combine_workers, selected_ciphertexts, vcpus)
+        return minimum <= effective <= maximum
 
     leaked = [path for path in phase_root.rglob("*") if path.is_file() and (path.name.startswith("operator-") or "secret" in path.name.lower() or "secrets" in path.parts)]
     if leaked:
@@ -1175,16 +1191,14 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
             if csv_combine_workers(row, "max_combine_workers", f"batch {batch}") != expected_combine_workers:
                 raise ValueError(f"batch {batch}: run combine worker provenance mismatch")
             effective_workers = csv_combine_workers(row, "effective_combine_workers", f"batch {batch}")
-            if effective_workers not in {0, expected_combine_workers}:
+            selected_ciphertexts = int(row.get("selected_ciphertexts", 0))
+            if not valid_effective_combine_workers(effective_workers, selected_ciphertexts, run_vcpus, success):
                 raise ValueError(f"batch {batch}: effective combine worker provenance mismatch")
-            if success and effective_workers != expected_combine_workers:
-                raise ValueError(f"batch {batch}: successful run combine worker count mismatch")
             if effective_workers == 0 and int(row.get("combine_us", 0)) != 0:
                 raise ValueError(f"batch {batch}: zero effective combine workers after combine work")
             if csv_configured_decode_workers(row, "max_decode_workers", f"batch {batch}") != expected_decode_workers:
                 raise ValueError(f"batch {batch}: run decode worker provenance mismatch")
             effective_decode_workers = csv_effective_decode_workers(row, "effective_decode_workers", f"batch {batch}")
-            selected_ciphertexts = int(row.get("selected_ciphertexts", 0))
             if success and selected_ciphertexts > 0 and effective_decode_workers != min(expected_decode_workers, selected_ciphertexts, run_vcpus):
                 raise ValueError(f"batch {batch}: successful run effective decode worker count mismatch")
             if success and selected_ciphertexts != batch:
@@ -1198,18 +1212,16 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         if csv_combine_workers(row, "max_combine_workers", "node") != expected_combine_workers:
             raise ValueError("node combine worker provenance mismatch")
         effective_workers = csv_combine_workers(row, "effective_combine_workers", "node")
-        if effective_workers not in {0, expected_combine_workers}:
+        node_id = int(row.get("node_id", -1))
+        selected_ciphertexts = int(runs_by_key[run_key].get("selected_ciphertexts", 0))
+        if not valid_effective_combine_workers(effective_workers, selected_ciphertexts, node_vcpus[node_id], success_by_run[run_key]):
             raise ValueError("effective node combine worker provenance mismatch")
-        if success_by_run[run_key] and effective_workers != expected_combine_workers:
-            raise ValueError("successful node combine worker count mismatch")
         if effective_workers == 0 and int(row.get("combine_us", 0)) != 0:
             raise ValueError("zero effective node combine workers after combine work")
         if csv_configured_decode_workers(row, "max_decode_workers", "node") != expected_decode_workers:
             raise ValueError("node decode worker provenance mismatch")
         effective_decode_workers = csv_effective_decode_workers(row, "effective_decode_workers", "node")
         if success_by_run[run_key]:
-            selected_ciphertexts = int(runs_by_key[run_key].get("selected_ciphertexts", 0))
-            node_id = int(row.get("node_id", -1))
             if node_id not in node_vcpus:
                 raise ValueError("node decode worker provenance has an invalid node id")
             if selected_ciphertexts > 0 and effective_decode_workers != min(expected_decode_workers, selected_ciphertexts, node_vcpus[node_id]):

@@ -1,6 +1,7 @@
 import csv
 import importlib.util
 import json
+import math
 import re
 import shutil
 import tempfile
@@ -392,7 +393,8 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         bmax = 512 if tuple(batches) == (512,) else 128
         if combine_workers is None:
             combine_workers = 2 if bmax == 512 else 1
-        effective_decode_workers = min(decode_workers, min(batches), 4 if operator_instance_type == "c8i.xlarge" else 2)
+        vcpus = {"t3.small": 2, "c8i.xlarge": 4, "c8i.2xlarge": 8}[operator_instance_type]
+        effective_decode_workers = min(decode_workers, min(batches), vcpus)
         artifacts.write_json(root / "manifest.json", {
             "schema_version": "bloc-final-campaign-phase-v1", "status": "complete",
             "topology": topology, "phase": phase, "node_count": nodes,
@@ -462,6 +464,7 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         with (scenario / "run_measurements.csv").open("w", newline="", encoding="utf-8") as handle:
             writer = csv.DictWriter(handle, fieldnames=fields); writer.writeheader()
             for batch in batches:
+                effective_combine_workers = min(combine_workers, math.ceil(2 * math.sqrt(batch)), vcpus)
                 for block in range(1, blocks + 1):
                     for index in range(1, attempts // blocks + 1):
                         writer.writerow({"run_id": f"measured-r{index:03d}-b{batch}", "phase": "measured",
@@ -470,7 +473,7 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                                          "slot": str((block - 1) * (attempts // blocks) + index),
                                          "nodes": str(nodes), "batch_size": str(batch), "stream_mode": stream_mode, "success": "true",
                                          "max_combine_workers": str(combine_workers),
-                                         "effective_combine_workers": str(combine_workers), "combine_us": "1",
+                                         "effective_combine_workers": str(effective_combine_workers), "combine_us": "1",
                                          "max_decode_workers": str(decode_workers),
                                          "effective_decode_workers": str(effective_decode_workers),
                                          "consistent": "true", "outcome": "completed", "timed_out": "false",
@@ -483,7 +486,7 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                     "measurement_block": run["measurement_block"], "node_id": str(node_id),
                     "acs_trace_schema": "", "stream_mode": stream_mode,
                     "max_combine_workers": str(combine_workers),
-                    "effective_combine_workers": str(combine_workers), "combine_us": "1",
+                    "effective_combine_workers": run["effective_combine_workers"], "combine_us": "1",
                     "max_decode_workers": str(decode_workers),
                     "effective_decode_workers": str(effective_decode_workers),
                 })
@@ -763,13 +766,53 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                 finally:
                     shutil.rmtree(root)
 
-    def test_final_c8i_n10_pilot_remains_disallowed(self):
+    def test_final_c8i_n10_2xlarge_accepts_four_and_eight_worker_pilots(self):
+        for workers in (4, 8):
+            with self.subTest(workers=workers):
+                root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                                       warmups_override=5, stream_mode="persistent-lanes",
+                                       topology="three-region", nodes=10, batches=(512,),
+                                       operator_instance_type="c8i.2xlarge", combine_workers=workers,
+                                       decode_workers=workers)
+                try:
+                    artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_final_c8i_all_committees_accept_lower_batch_full_matrix(self):
+        for nodes in (4, 7, 10):
+            with self.subTest(nodes=nodes):
+                root = self.make_phase("latency", attempts=1000, blocks_override=10,
+                                       stream_mode="persistent-lanes", topology="three-region",
+                                       nodes=nodes, batches=(8, 32, 128),
+                                       operator_instance_type="c8i.xlarge", combine_workers=4,
+                                       decode_workers=4)
+                try:
+                    artifacts.assert_final_phase(root, "three-region", "latency")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_final_c8i_rejects_more_workers_than_instance_vcpus(self):
         root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
                                warmups_override=5, stream_mode="persistent-lanes",
                                topology="three-region", nodes=10, batches=(512,),
-                               operator_instance_type="c8i.xlarge", combine_workers=2,
-                               decode_workers=2)
-        with self.assertRaisesRegex(ValueError, "c8i.xlarge is restricted"):
+                               operator_instance_type="c8i.xlarge", combine_workers=8,
+                               decode_workers=8)
+        with self.assertRaisesRegex(ValueError, "matched worker counts"):
+            artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+
+    def test_final_c8i_eight_workers_accepts_six_effective_combine_workers_at_batch8(self):
+        root = self.make_phase("extension-pilot", attempts=30, blocks_override=3,
+                               warmups_override=5, stream_mode="persistent-lanes",
+                               topology="three-region", nodes=10, batches=(8,),
+                               operator_instance_type="c8i.2xlarge", combine_workers=8,
+                               decode_workers=8)
+        artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+        run_path = root / "scenarios/controller/results/run_measurements.csv"
+        rows = artifacts.read_csv(run_path)
+        rows[0]["effective_combine_workers"] = "5"
+        artifacts.write_csv(run_path, rows, list(rows[0]))
+        with self.assertRaisesRegex(ValueError, "effective combine worker provenance mismatch"):
             artifacts.assert_final_phase(root, "three-region", "extension-pilot")
 
     def test_final_c8i_n4_pilot_rejects_instance_placement_drift(self):

@@ -281,9 +281,10 @@ Issue #36 authorizes only a preliminary n4/B=512 three-region comparison on
 independent `extension-pilot` arms use matched combine/decode worker pairs
 `2/2` and `4/4`, 5 warmups and 30 measured attempts each. Pass
 `--operator-instance-type c8i.xlarge` with the matching
-`--max-combine-workers` and `--max-decode-workers` values. The runner and
-artifact validator reject other C8i shapes and retain the earlier T3
-contracts. Generate separate verified BMax-512 bundle manifests from the same
+`--max-combine-workers` and `--max-decode-workers` values. At the frozen issue
+#36 source, the runner and artifact validator rejected other C8i shapes;
+issue #39 extends the current contract while retaining the earlier evidence.
+Generate separate verified BMax-512 bundle manifests from the same
 CRS, shares, and encrypted corpus, with only the worker limits changed. The
 operator inventory and phase manifest must record the C8i shape. Each arm
 requires its own unique experiment ID and authenticated empty-resource cleanup
@@ -327,12 +328,39 @@ provider-cache-free artifacts are
 `results/ec2/bloc-ec2-i37-tr-n7-b512-w4-p1/`. These preliminary n7 results
 do not authorize an n10 or full-size continuation.
 
-The n10 capacity preflight is 11 `t3.small` instances including the controller,
+Issue #39 extends only the three-region trace-off `persistent-lanes` path to
+`c8i.xlarge` at matched workers `2/2` or `4/4` and `c8i.2xlarge` at `4/4` or
+`8/8`; the controller remains `t3.small`. It admits n4/n7/n10 and B8/32/128/512.
+For the final B8/32/128 group, use `--phase latency` and an exact BMax-128
+bundle; this yields 1,000 measured attempts per batch in one deployment.
+For B512, use `--phase extension-full --batch-size 512` and an exact BMax-512
+bundle. Both full phases have 10 warmups per batch and 10 balanced blocks.
+Use `extension-pilot` for each n10/B512 sizing arm: xlarge `4/4`, 2xlarge
+`4/4`, then 2xlarge `8/8`. Each arm needs its own verified bundle, experiment
+ID, 30 measured attempts, phase/checksum validation, and authenticated empty
+cleanup before the next. Keep source, images, CRS, secrets, corpus, seed,
+deadline, and mode fixed across matched arms. A valid B8 `8/8` run can report
+six effective combine workers because only six Opt-2 sub-batches exist for
+the distinct-index eight-transaction corpus.
+
+Current quotas as of 2026-10-03 are 16 Standard On-Demand vCPUs per region;
+the n10 xlarge fleet needs 18/12/12 and the n10 2xlarge fleet needs 34/24/24
+in `us-east-1`/`eu-west-1`/`eu-central-1`, including the controller. The IAM
+user's quota increase request was denied for missing
+`servicequotas:RequestServiceQuotaIncrease`; no issue #39 AWS phase has
+launched. Before each live arm, verify approved quota, fixed-zone offerings,
+running/pending occupancy, image digests, a phase cost ceiling, and exact
+`--validate-only` output. The runner's validate-only mode makes no AWS calls.
+Historical T3 and issue #36/#37 C8i rows remain separate.
+
+The historical issue #30 n10 T3 capacity preflight was 11 `t3.small`
+instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the
 modulo-three topology. The generic same-AZ runner remains available for
 historical and separately scoped work, but issue #30 does not execute it.
-Confirm current quotas, instance offerings, a phase cost ceiling, and cleanup
-scope in issue #30 before requesting separate live authorization.
+For issue #39, use the C8i footprints above and record current quotas,
+instance offerings, a phase cost ceiling, and cleanup scope before live
+execution.
 
 ## Manual Deployment Recipe
 

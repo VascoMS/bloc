@@ -241,11 +241,49 @@ out at 45 and 90 minutes; after the focused changed-path race passed 20
 repetitions, the user explicitly waived that repository-wide race command. It
 must be reported as waived, not passed.
 
+### Issue #39 C8i parallelization matrix
+
+Issue #39 extends the existing trace-off `persistent-lanes`, broadcast-ECHO,
+12-second three-region campaign contract to `c8i.xlarge` operators at matched
+`2/2` or `4/4` combine/decode workers and `c8i.2xlarge` operators at matched
+`4/4` or `8/8`. The controller stays `t3.small`. The runner, materializer,
+Terraform input, and final-artifact validator must agree on the exact instance
+type, n/t, BMax, batch schedule, configured workers, and measured effective
+workers. For B=8, eight configured combine workers can correctly yield six
+effective workers because Opt-2 creates at least six sub-batches; successful
+rows require the recorded count to stay within the sub-batch and vCPU bounds.
+
+The sizing pilot uses three distinct n10/t7 B=512 deployments: xlarge `4/4`,
+2xlarge `4/4`, then 2xlarge `8/8`. Each has five warmups and 30 retained
+measured attempts in three blocks. The two `4/4` arms isolate instance size;
+the two 2xlarge arms isolate worker count. Preserve failures and deadline
+misses, compare non-additive phase and total-slot fields, and verify full
+destroy and authenticated absence before starting the next arm. These pilot
+arms can support p50/p95 descriptions but no p99 claim. Freeze one clean source
+and image pair before the pilot and retain it for the final matrix; select the
+instance size and worker setting only after the pilot. Use the `latency`
+phase for each committee's B8/32/128 group and `extension-full` for B512;
+both have 10 warmups and 1,000 measured attempts per cell in 10 balanced
+blocks. The `extension-pilot` phase remains available for a single lower-batch
+feasibility cell. Report p99 only for a qualifying 1,000-observation cell.
+Never pool earlier T3, issue #36, or issue #37 rows into the final matrix.
+
+The 2026-10-03 read-only quota preflight found 16 Standard On-Demand vCPUs in
+each selected region. n10 on xlarge needs 18/12/12 vCPUs and n10 on 2xlarge
+needs 34/24/24, including the controller in US East. The request for
+40/32/32 was denied because the IAM user lacks
+`servicequotas:RequestServiceQuotaIncrease`; no AWS campaign resources were
+created. Recheck quotas, fixed-zone offerings, active occupancy, exact image
+availability, cost ceiling, and source/bundle provenance immediately before
+any live phase. The code-only preflight and old C8i arms are not new latency
+evidence.
+
 Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
 matched-worker comparison using `2/2` and `4/4`. Each arm retains five
 warmups, 30 measured slots in three balanced blocks, trace-off
 `persistent-lanes`, and the 12-second deadline. The exact n7 C8i guards admit
-only this shape; n10 C8i remains disallowed. Freeze one clean source and
+only this shape at issue #37's source; later issue #39 changes the admission
+contract without changing its retained evidence. Freeze one clean source and
 digest-pinned image pair, write and independently verify two manifests sharing
 the same CRS, shares, and encrypted corpus, then run local smoke and live
 offering/quota/cost/absence preflight. Validate every retained AWS phase,

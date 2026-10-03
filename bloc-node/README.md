@@ -343,6 +343,12 @@ campaign artifacts.
 Issue #30 uses `(n,t)=(4,3),(7,5),(10,7)`. Generate BMax 128 bundles with exact
 8/32/128 corpus prefixes for the smaller batches, and separate BMax 512 bundles
 with exact 8/32/128/512 prefixes for batch 512.
+For issue #39's C8i matrix, generate and verify separate manifests for each
+matched combine/decode setting. The materializer accepts three-region
+`c8i.xlarge` operators at `2/2` or `4/4` and `c8i.2xlarge` at `4/4` or `8/8`
+for n4/n7/n10 and BMax 128/512. The controller remains `t3.small`; every
+operator must have the same selected instance type. Use
+[the EC2 runbook](../deploy/ec2/README.md) for the phase and cleanup contract.
 
 ## Container and Remote Evaluation
 

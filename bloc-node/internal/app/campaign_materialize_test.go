@@ -138,8 +138,41 @@ func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 		bundle.Identity.Operators = bundle.Identity.Operators[:4]
 	}
 	bundle.Identity.BMax = 128
-	if _, _, _, err := buildMaterializedCampaignConfigs(bundle, c8iInventory, options); err == nil {
-		t.Fatal("C8i materialization accepted BMax 128")
+	if _, _, _, err := buildMaterializedCampaignConfigs(bundle, c8iInventory, options); err != nil {
+		t.Fatalf("C8i lower-batch materialization: %v", err)
+	}
+	bundle.Identity.BMax = 512
+	n10Inventory := campaignTestInventory("three-region")
+	for id := len(n10Inventory.Nodes); id < 10; id++ {
+		region := []string{"us-east-1", "eu-west-1", "eu-central-1"}[id%3]
+		n10Inventory.Nodes = append(n10Inventory.Nodes, ec2InventoryHost{
+			ID: id, Label: "operator", PrivateIP: fmt.Sprintf("10.0.0.%d", 20+id),
+			Region: region, Zone: region + "a", InstanceType: "c8i.2xlarge",
+		})
+		bundle.Identity.Operators = append(bundle.Identity.Operators, campaignOperatorIdentity{
+			ID: uint64(id), P2PPeerID: fmt.Sprintf("peer-%d", id),
+		})
+	}
+	for i := range n10Inventory.Nodes {
+		n10Inventory.Nodes[i].InstanceType = "c8i.2xlarge"
+	}
+	bundle.Identity.N, bundle.Identity.Threshold = 10, 7
+	for _, workers := range []int{4, 8} {
+		bundle.Identity.Limits.MaxCombineWorkers = workers
+		bundle.Identity.Limits.MaxDecodeWorkers = workers
+		bundle.Manifest.MaxCombineWorkers = workers
+		bundle.Manifest.MaxDecodeWorkers = workers
+		if _, _, _, err := buildMaterializedCampaignConfigs(bundle, n10Inventory, options); err != nil {
+			t.Fatalf("n10 C8i.2xlarge worker %d materialization: %v", workers, err)
+		}
+	}
+	for i := range n10Inventory.Nodes {
+		n10Inventory.Nodes[i].InstanceType = "c8i.xlarge"
+	}
+	bundle.Identity.Limits.MaxCombineWorkers, bundle.Identity.Limits.MaxDecodeWorkers = 4, 4
+	bundle.Manifest.MaxCombineWorkers, bundle.Manifest.MaxDecodeWorkers = 4, 4
+	if _, _, _, err := buildMaterializedCampaignConfigs(bundle, n10Inventory, options); err != nil {
+		t.Fatalf("n10 C8i.xlarge worker 4 materialization: %v", err)
 	}
 }
 

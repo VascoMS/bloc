@@ -136,10 +136,12 @@ workers. All three sizing-arm commands passed side-effect-free validation.
 Read-only quota preflight on 2026-10-03 found 16 Standard On-Demand vCPUs in
 each region, below the 34/24/24 needed for n10 on `c8i.2xlarge` plus the
 controller. After the required IAM actions were applied live, AWS accepted
-40/32/32 vCPU increase requests for US East, Ireland, and Frankfurt. All
-three requests returned `PENDING`; the applied quotas were still 16/16/16 at
-the last check. AWS approval and actual applied capacity are the current
-pilot blockers.
+40/32/32 vCPU increase requests for US East, Ireland, and Frankfurt. On
+2026-10-06 all three applied quotas reached those requested values. The fixed
+zones offer both C8i sizes, the exact image digests remain available, and no
+active EC2 instances or capacity reservations were present at preflight. The
+n10/B=512 three-arm sizing pilot is now unblocked; no issue #39 AWS instance
+or measurement has launched yet.
 Existing n4/n7 results remain historical and separate.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
@@ -836,11 +838,9 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Monitor issue #39's accepted 40/32/32 Standard On-Demand vCPU increase
-   requests and wait for those applied quotas. Recheck quotas, offering,
-   occupancy, image availability, and cost before the n10/B=512 three-arm
-   sizing pilot. Use frozen source `b718bed` and its verified image/bundle
-   pair for the pilot. Choose one
+1. Run issue #39's n10/B=512 three-arm sizing pilot sequentially from frozen
+   source `b718bed`, with fresh quota, offering, occupancy, image, bundle, and
+   cost checks before each arm and authenticated cleanup between arms. Choose one
    measured size and worker setting for the complete 12-cell three-region
    matrix. Use issue #38's result catalog and storage methodology; keep
    historical artifacts unchanged.

@@ -277,8 +277,13 @@ then for missing Service Quotas service-linked-role creation. The active
 policy scopes both actions to the EC2 quota and Service Quotas role, and an
 AWS administrator applied them live. AWS then accepted 40/32/32 vCPU
 increase requests in US East, Ireland, and Frankfurt on 2026-10-03. Each
-returned `PENDING`; the last applied-quota check remained 16/16/16. Await
-actual quota changes before any C8i pilot allocation. The clean frozen
+returned `PENDING`. On 2026-10-06 the applied quotas reached 40/32/32.
+The fixed zones offered both C8i sizes and the T3 controller, both exact ECR
+image digests were present, and there were no active instances or capacity
+reservations. Current compute rates imply approximately $2.01542/hour for
+the xlarge fleet and $4.01004/hour for a 2xlarge fleet, excluding storage,
+IPv4, and transfer; retain the $45 gross three-arm stop ceiling and recheck
+each arm before allocation. The clean frozen
 execution source is
 `b718bedf836d1c38e391c9dd870ba9eb8f4f1880`. The pulled-back linux/amd64
 image digests are BLOC

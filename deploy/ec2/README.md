@@ -350,8 +350,9 @@ request to EC2 Standard On-Demand vCPUs and service-linked-role creation to
 `AWSServiceRoleForServiceQuotas` with
 `iam:AWSServiceName=servicequotas.amazonaws.com`. After both actions were
 applied live, AWS accepted 40/32/32 vCPU increase requests on 2026-10-03.
-They returned `PENDING`, while applied quotas were still 16/16/16. No issue
-#39 AWS phase has launched.
+On 2026-10-06 the applied quotas reached 40/32/32, the fixed zones offered
+both C8i sizes, the exact ECR images were present, and no active instances or
+capacity reservations were present. No issue #39 AWS phase has launched yet.
 Before each live arm, verify approved quota, fixed-zone offerings, running/pending
 occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.

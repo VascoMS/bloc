@@ -847,3 +847,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: The two `4/4` arms isolate instance size and the two 2xlarge arms isolate worker count. This establishes the hardware and worker choice on the hardest intended cell before spending on the full matrix. Eight vCPUs are four physical cores on 2xlarge, so any benefit is empirical rather than an eight-core assumption.
 - Consequences: The new n10 shape requires regional quota increases before launch; 2026-10-03 limits remain 16/16/16 vCPUs and the quota-request action was denied. Each AWS arm needs a current cost/offerings/occupancy preflight and verified cleanup. Thirty-observation pilots cannot support p99; historical source revisions remain separate.
 - Related files: `scripts/lib/final-campaign-contract.sh`, `scripts/lib/campaign_artifacts.py`, `bloc-node/internal/app/campaign_materialize.go`, `deploy/ec2/terraform-three-region/variables.tf`, `docs/VALIDATION.md`, `deploy/ec2/README.md`
+
+## 0037. Use c8i.2xlarge with eight combine and decode workers for the final matrix
+
+- Date: 2026-10-06
+- Status: Accepted
+- Context: Issue #39's three n10/B512 sizing arms completed with identical frozen source, image pair, corpus, CRS, secrets, seed, mode, and deadline. All 90 measured attempts passed and all three deployments were destroyed and independently audited.
+- Options considered: `c8i.xlarge` at 4/4, `c8i.2xlarge` at 4/4, and `c8i.2xlarge` at 8/8.
+- Decision: Use `c8i.2xlarge` operators with matched 8/8 combine/decode workers for all 12 final n4/n7/n10 × B8/32/128/512 cells. Keep the controller on `t3.small` and the frozen source/image pair at `b718bed`.
+- Rationale: Measured n10/B512 total-slot p50 was 3296.57, 2565.45, and 2300.47 ms, respectively. Holding workers at 4/4, the larger instance lowered p50 by 22.18%; holding hardware at 2xlarge, 8/8 lowered p50 by another 10.33%. Mean combine and decode times also fell at 8/8.
+- Consequences: The 30-observation pilots support only descriptive p50/p95 and do not establish p99 or lower-batch gains. Eight vCPUs are not eight physical cores. Generate exact BMax128 and BMax512 bundles for each committee at 8/8, then collect and validate every full cell separately from historical T3 and prior C8i arms.
+- Related files: `docs/STATUS.md`, `docs/VALIDATION.md`, `deploy/ec2/README.md`, `results/analysis/i39-c8i-matrix-20261006/PILOT.md`

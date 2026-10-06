@@ -351,8 +351,13 @@ request to EC2 Standard On-Demand vCPUs and service-linked-role creation to
 `iam:AWSServiceName=servicequotas.amazonaws.com`. After both actions were
 applied live, AWS accepted 40/32/32 vCPU increase requests on 2026-10-03.
 On 2026-10-06 the applied quotas reached 40/32/32, the fixed zones offered
-both C8i sizes, the exact ECR images were present, and no active instances or
-capacity reservations were present. No issue #39 AWS phase has launched yet.
+both C8i sizes, and the exact ECR images were present. The three n10/B512
+sizing arms then completed sequentially with 30/30 valid attempts and verified
+cleanup each. Total-slot p50 was 3296.57 ms on xlarge 4/4, 2565.45 ms on
+2xlarge 4/4, and 2300.47 ms on 2xlarge 8/8. The selected final-matrix
+setting is `c8i.2xlarge` with matched 8/8 workers; the 30-observation pilot
+does not support p99. Exact retained roots and checksums are recorded in
+`results/analysis/i39-c8i-matrix-20261006/PILOT.md` and `docs/VALIDATION.md`.
 Before each live arm, verify approved quota, fixed-zone offerings, running/pending
 occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.

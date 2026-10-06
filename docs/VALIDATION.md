@@ -301,6 +301,27 @@ offerings, active occupancy, exact image availability, cost ceiling, and
 source/bundle provenance immediately before any live phase. The code-only
 preflight and old C8i arms are not new latency evidence.
 
+On 2026-10-06 all three issue #39 sizing arms completed from the frozen
+source/images after separate live quota, fixed-zone offering, occupancy,
+reservation, image, bundle, IP, and cost checks. Each retained 30/30 measured
+successful, consistent, deadline-met attempts across three blocks with the
+configured effective workers. Total-slot p50/p95 values were `3296.57/3366.73`
+ms for xlarge 4/4, `2565.45/2655.30` ms for 2xlarge 4/4, and
+`2300.47/2350.91` ms for 2xlarge 8/8. Mean combine times were
+`1736.07/1117.89/881.97` ms; mean ciphertext-decode times were
+`248.64/168.42/124.24` ms in that order. Phase fields are non-additive.
+The final-phase and cleanup validators passed for all three; Terraform
+destroyed 45 resources per arm. Independent authenticated regional/IAM
+absence audits and empty Terraform state passed before proceeding. The
+retained checksum manifests verified 447, 448, and 448 files; their manifest
+SHA-256 values are `af8a71949d96dd373f2409938f7dbb0b5859ca067579669e639f45c03e18cfe6`,
+`92b18646763538f34cd67378cb7cea3a4147b106d65cc1c095472620569ff35a`,
+and `00e6235bf6c67cbaa7e005bfb550e00225f1d2c249821a94c032363f7f909cb8`.
+The ignored analysis report at `results/analysis/i39-c8i-matrix-20261006/PILOT.md`
+lists immutable raw roots and full provenance. Accept these 90 pilot observations
+as descriptive sizing evidence, select 2xlarge 8/8 for the final matrix, and
+make no p99 or completed-matrix claim from them.
+
 Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
 matched-worker comparison using `2/2` and `4/4`. Each arm retains five
 warmups, 30 measured slots in three balanced blocks, trace-off

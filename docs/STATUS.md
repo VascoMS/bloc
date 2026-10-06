@@ -121,28 +121,27 @@ possible duplicate checksum manifests without moving bytes or reclassifying
 accepted, rejected, or diagnostic evidence. Future raw attempts, private
 bundles, and derived analysis follow the storage procedure in
 [WORKFLOWS.md](WORKFLOWS.md).
-Issue #39 is the user-authorized next C8i three-region development campaign:
-compare n10/B=512 at `c8i.xlarge` 4/4 and `c8i.2xlarge` 4/4 and 8/8 using
-one frozen source and image pair, then select an instance size and worker
-setting for the n4/n7/n10 × B8/32/128/512 matrix. The runner, materializer,
-Terraform, and artifact contracts now admit these C8i shapes. Focused
-runner/artifact/materializer tests, the normal `bloc-node` suite, campaign
-runner portability, Terraform validation, and `git diff --check` pass. The
-complete `bloc-node` race suite remains user-waived. No issue #39 measurement
-or AWS instance has launched. Clean source `b718bedf836d1c38e391c9dd870ba9eb8f4f1880`
-is frozen with digest-addressed linux/amd64 BLOC and mempool images and two
-independently verified private n10/BMax512 bundles for matched 4/4 and 8/8
-workers. All three sizing-arm commands passed side-effect-free validation.
-Read-only quota preflight on 2026-10-03 found 16 Standard On-Demand vCPUs in
-each region, below the 34/24/24 needed for n10 on `c8i.2xlarge` plus the
-controller. After the required IAM actions were applied live, AWS accepted
-40/32/32 vCPU increase requests for US East, Ireland, and Frankfurt. On
-2026-10-06 all three applied quotas reached those requested values. The fixed
-zones offer both C8i sizes, the exact image digests remain available, and no
-active EC2 instances or capacity reservations were present at preflight. The
-n10/B=512 three-arm sizing pilot is now unblocked; no issue #39 AWS instance
-or measurement has launched yet.
-Existing n4/n7 results remain historical and separate.
+Issue #39 is the user-authorized C8i three-region development campaign for
+n4/n7/n10 × B8/32/128/512. The runner, materializer, Terraform, and artifact
+contracts admit its C8i shapes. Focused runner/artifact/materializer tests,
+the normal `bloc-node` suite, campaign runner portability, Terraform
+validation, and `git diff --check` passed at the source freeze; the complete
+`bloc-node` race suite remains user-waived. Clean source
+`b718bedf836d1c38e391c9dd870ba9eb8f4f1880` and digest-addressed
+linux/amd64 BLOC and mempool images remain frozen. On 2026-10-06 the applied
+Standard On-Demand quotas reached 40/32/32 vCPUs in US East, Ireland, and
+Frankfurt, enabling the three-arm n10/B=512 sizing pilot.
+All three separately retained pilot arms passed 30/30 measured attempts,
+cross-node consistency, the 12-second deadline, effective worker checks,
+phase validation, full teardown, authenticated regional/IAM absence, empty
+Terraform state, and checksum verification. Total-slot p50 was `3296.57 ms`
+for `c8i.xlarge` 4/4, `2565.45 ms` for `c8i.2xlarge` 4/4, and `2300.47 ms`
+for `c8i.2xlarge` 8/8. The two matched comparisons favor
+`c8i.2xlarge` 8/8 for the full matrix; the 30-observation pilot supports
+descriptive p50/p95 only. Raw roots and hashes are in
+`results/analysis/i39-c8i-matrix-20261006/PILOT.md`; historical n4/n7 and
+T3 evidence remains separate. The immediate work is to freeze exact BMax128
+and BMax512 bundles for the selected setting and collect all 12 cells.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -838,12 +837,13 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Run issue #39's n10/B=512 three-arm sizing pilot sequentially from frozen
-   source `b718bed`, with fresh quota, offering, occupancy, image, bundle, and
-   cost checks before each arm and authenticated cleanup between arms. Choose one
-   measured size and worker setting for the complete 12-cell three-region
-   matrix. Use issue #38's result catalog and storage methodology; keep
-   historical artifacts unchanged.
+1. Continue issue #39 with `c8i.2xlarge` 8/8 from frozen source `b718bed`:
+   generate and verify exact n4/n7/n10 BMax128 and BMax512 bundles, then run
+   the full 12-cell three-region matrix with 1,000 measured attempts per cell.
+   Recheck quota, offering, occupancy, image, bundle, and cost before each
+   deployment, and prove authenticated cleanup before the next. Use issue
+   #38's result catalog and storage methodology; keep historical artifacts
+   unchanged.
 2. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts

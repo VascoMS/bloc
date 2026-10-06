@@ -358,6 +358,15 @@ cleanup each. Total-slot p50 was 3296.57 ms on xlarge 4/4, 2565.45 ms on
 setting is `c8i.2xlarge` with matched 8/8 workers; the 30-observation pilot
 does not support p99. Exact retained roots and checksums are recorded in
 `results/analysis/i39-c8i-matrix-20261006/PILOT.md` and `docs/VALIDATION.md`.
+Before any `latency` or `extension-full` phase, run each of the 12 matrix
+cells as a separate `extension-pilot --batch-size 8|32|128|512` arm with the
+selected 2xlarge 8/8 setting. The pilot phase retains five warmups and 30
+measured attempts in three blocks for one batch. Use the exact BMax128 bundle
+for batches 8/32/128 and BMax512 for 512. Validate all 12 phase artifacts,
+checksums, effective workers, and authenticated cleanup before proceeding to
+the 1,000-observation matrix. The prematurely launched n4 full phase was
+stopped before measurement and retained only as an invalid diagnostic with
+verified cleanup; see `docs/VALIDATION.md`.
 Before each live arm, verify approved quota, fixed-zone offerings, running/pending
 occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.

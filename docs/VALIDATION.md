@@ -322,6 +322,31 @@ lists immutable raw roots and full provenance. Accept these 90 pilot observation
 as descriptive sizing evidence, select 2xlarge 8/8 for the final matrix, and
 make no p99 or completed-matrix claim from them.
 
+The user then required a 30-measured-attempt gate at every one of the 12
+n4/n7/n10 × B8/32/128/512 cells before any 1,000-observation phase. Use a
+unique `extension-pilot --batch-size <B>` attempt for each cell with the
+selected 2xlarge 8/8 setting, five warmups, three balanced blocks, the same
+seed and 12-second deadline. Use each committee's verified BMax128 bundle for
+B8/32/128 and BMax512 bundle for B512. Accept a cell only after all 30
+measured attempts succeed consistently within the deadline with valid
+configured/effective workers and phase evidence, checksum verification, full
+destroy, and authenticated regional/IAM/empty-state cleanup. For B8, six
+effective combine workers can be valid under the Opt-2 sub-batch bound.
+Classify failures explicitly and resolve them before any 1,000-observation
+phase; the gate itself supports descriptive p50/p95 only. All 12 exact gate
+commands passed side-effect-free `--validate-only` on 2026-10-06.
+
+The initially launched n4 B8/32/128 `latency` phase
+`bloc-ec2-i39-tr-n4-b8to128-2xl-w8-f1` was stopped before measurement when
+this ordering was clarified. It is an invalid diagnostic with zero measured
+observations, not a gate or full-matrix cell. Manual Terraform destroy removed
+39 resources and all three temporary key pairs were deleted. The campaign
+cleanup validator, a separate authenticated regional/IAM absence audit, and
+empty Terraform state passed. All 20 retained diagnostic files verified;
+checksum-manifest SHA-256 is
+`c5377d80aa48492a6f40fead9dbf2d82d85347522ed595a1aa1a9ba01b9ef6b1`.
+Its immutable raw root is in the frozen-source worktree's `results/ec2/`.
+
 Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
 matched-worker comparison using `2/2` and `4/4`. Each arm retains five
 warmups, 30 measured slots in three balanced blocks, trace-off

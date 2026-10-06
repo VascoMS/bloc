@@ -140,8 +140,14 @@ for `c8i.2xlarge` 8/8. The two matched comparisons favor
 `c8i.2xlarge` 8/8 for the full matrix; the 30-observation pilot supports
 descriptive p50/p95 only. Raw roots and hashes are in
 `results/analysis/i39-c8i-matrix-20261006/PILOT.md`; historical n4/n7 and
-T3 evidence remains separate. The immediate work is to freeze exact BMax128
-and BMax512 bundles for the selected setting and collect all 12 cells.
+T3 evidence remains separate. Exact BMax128 and BMax512 bundles for each
+committee at the selected setting are now verified. The user clarified that
+every one of the 12 cells must pass a separate 30-measured-attempt gate before any
+1,000-observation phase. All 12 `extension-pilot` commands pass side-effect-free
+validation. The prematurely launched n4 B8/32/128 full phase was stopped
+before measurement, retained as an invalid diagnostic, and fully destroyed;
+authenticated regional/IAM absence and empty Terraform state passed. It is
+not latency evidence. The immediate action is the 12-cell 30-attempt gate.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -838,12 +844,12 @@ release-candidate configuration contract are defined in
 ## Immediate Next Actions
 
 1. Continue issue #39 with `c8i.2xlarge` 8/8 from frozen source `b718bed`:
-   generate and verify exact n4/n7/n10 BMax128 and BMax512 bundles, then run
-   the full 12-cell three-region matrix with 1,000 measured attempts per cell.
-   Recheck quota, offering, occupancy, image, bundle, and cost before each
-   deployment, and prove authenticated cleanup before the next. Use issue
-   #38's result catalog and storage methodology; keep historical artifacts
-   unchanged.
+   run the 12 n4/n7/n10 × B8/32/128/512 `extension-pilot` cells with 30
+   measured attempts each, accepting all cells before starting any
+   1,000-observation phase. Recheck quota, offering, occupancy, image, bundle,
+   and cost before each deployment, and prove authenticated cleanup before the
+   next. Use issue #38's result methodology; keep historical artifacts and
+   the stopped invalid diagnostic distinct.
 2. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts

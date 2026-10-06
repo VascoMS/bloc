@@ -858,3 +858,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: Measured n10/B512 total-slot p50 was 3296.57, 2565.45, and 2300.47 ms, respectively. Holding workers at 4/4, the larger instance lowered p50 by 22.18%; holding hardware at 2xlarge, 8/8 lowered p50 by another 10.33%. Mean combine and decode times also fell at 8/8.
 - Consequences: The 30-observation pilots support only descriptive p50/p95 and do not establish p99 or lower-batch gains. Eight vCPUs are not eight physical cores. Generate exact BMax128 and BMax512 bundles for each committee at 8/8, then collect and validate every full cell separately from historical T3 and prior C8i arms.
 - Related files: `docs/STATUS.md`, `docs/VALIDATION.md`, `deploy/ec2/README.md`, `results/analysis/i39-c8i-matrix-20261006/PILOT.md`
+
+## 0038. Gate all twelve C8i cells with thirty observations before full runs
+
+- Date: 2026-10-06
+- Status: Accepted
+- Context: The n10/B512 sizing pilot chose 2xlarge 8/8, but it did not establish feasibility at each smaller committee and batch. The user explicitly required 30-run tests across the matrix before collecting 1,000 observations.
+- Options considered: Go directly to 1,000 observations; gate only one low-batch cell; or gate every n4/n7/n10 × B8/32/128/512 cell.
+- Decision: Run a distinct `extension-pilot` deployment with 30 measured attempts for each of the 12 cells. Validate all 12 cells, retained evidence, and authenticated cleanup before starting any 1,000-observation phase.
+- Rationale: This exposes correctness, worker-bound, deadline, and deployment failures on every selected setting before committing to longer, more expensive runs. The existing frozen runner and images support each exact pilot cell without a source change.
+- Consequences: The prematurely launched n4 lower-batch full phase is an invalid diagnostic with zero measured observations and verified cleanup. Gate attempts remain separate from eventual 1,000-observation distributions and cannot support p99. Each gate cell needs its own unique arm ID, checksum manifest, and evidence decision.
+- Related files: `docs/STATUS.md`, `docs/VALIDATION.md`, `deploy/ec2/README.md`, `scripts/lib/final-campaign-contract.sh`

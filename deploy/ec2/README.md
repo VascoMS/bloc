@@ -372,6 +372,18 @@ occupancy, image digests, a phase cost ceiling, and exact
 `--validate-only` output. The runner's validate-only mode makes no AWS calls.
 Historical T3 and issue #36/#37 C8i rows remain separate.
 
+The 12 required 30-attempt gate cells completed on 2026-10-06–07: all
+360/360 measured attempts passed consistency and deadline checks. B8 used six
+effective combine workers under its six Opt-2 sub-batches; the other nine
+cells used eight. Each distinct deployment passed final-phase and checksum
+validation, full destroy, independent authenticated regional/IAM absence,
+and empty Terraform state. Raw roots, checksum-manifest hashes, descriptive
+latency, and phase means are in the ignored
+`results/analysis/i39-c8i-matrix-20261006/GATE.md`. Continue with the six
+separate 1,000-observation full phases under the same frozen source, images,
+bundles, 2xlarge 8/8 setting, and $60 gross campaign stop ceiling; verify
+cleanup before every subsequent phase. Gate rows do not support p99.
+
 The historical issue #30 n10 T3 capacity preflight was 11 `t3.small`
 instances including the controller,
 using 10/6/6 vCPUs in `us-east-1`/`eu-west-1`/`eu-central-1` for the

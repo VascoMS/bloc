@@ -147,7 +147,18 @@ every one of the 12 cells must pass a separate 30-measured-attempt gate before a
 validation. The prematurely launched n4 B8/32/128 full phase was stopped
 before measurement, retained as an invalid diagnostic, and fully destroyed;
 authenticated regional/IAM absence and empty Terraform state passed. It is
-not latency evidence. The immediate action is the 12-cell 30-attempt gate.
+not latency evidence. On 2026-10-06–07, all 12 distinct 30-attempt gate cells
+passed: 360/360 measured attempts were successful, consistent, and within the
+12-second deadline. Each cell passed phase/checksum validation, full destroy,
+independent authenticated AWS resource absence, and empty Terraform state.
+Total-slot p50 for B8/32/128/512 was `247.31/291.63/683.25/2155.06 ms`
+at n4, `299.60/480.86/838.76/2201.83 ms` at n7, and
+`362.15/483.55/858.03/2301.66 ms` at n10. B8 used six effective combine
+workers under its six Opt-2 sub-batches; all other cells used eight. The
+ignored `results/analysis/i39-c8i-matrix-20261006/GATE.md` records the
+individual roots, hashes, p95, and non-additive phase means. These 30-run
+cells establish feasibility and descriptive latency, not p99. The immediate
+action is the six separate 1,000-observation phases on the same frozen setup.
 The source-led protocol review and current module boundaries are documented in
 [ARCHITECTURE.md](ARCHITECTURE.md), the module deep dives, and the [PIR evidence
 register](archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -844,12 +855,13 @@ release-candidate configuration contract are defined in
 ## Immediate Next Actions
 
 1. Continue issue #39 with `c8i.2xlarge` 8/8 from frozen source `b718bed`:
-   run the 12 n4/n7/n10 × B8/32/128/512 `extension-pilot` cells with 30
-   measured attempts each, accepting all cells before starting any
-   1,000-observation phase. Recheck quota, offering, occupancy, image, bundle,
-   and cost before each deployment, and prove authenticated cleanup before the
-   next. Use issue #38's result methodology; keep historical artifacts and
-   the stopped invalid diagnostic distinct.
+   the 12 n4/n7/n10 × B8/32/128/512 30-attempt gates have passed. Run the
+   six distinct 1,000-observation phases: a B8/32/128 `latency` phase and a
+   B512 `extension-full` phase for each committee. Recheck quota, offering,
+   occupancy, image, bundle, and the $60 gross campaign stop ceiling before
+   each deployment, and prove authenticated cleanup before the next. Use
+   issue #38's result methodology; keep gate, historical, and stopped invalid
+   diagnostic artifacts distinct.
 2. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts

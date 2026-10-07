@@ -336,6 +336,22 @@ Classify failures explicitly and resolve them before any 1,000-observation
 phase; the gate itself supports descriptive p50/p95 only. All 12 exact gate
 commands passed side-effect-free `--validate-only` on 2026-10-06.
 
+On 2026-10-06–07, all 12 distinct gate deployments completed sequentially
+from source `b718bed` and the frozen images. All 360 measured attempts were
+successful, consistent, deadline-met, and retained across three blocks per
+cell. B8 recorded six effective combine workers and eight decode workers;
+the other 9 cells recorded eight of each. Every cell passed final-phase and
+cleanup validators, retained checksum verification, independent authenticated
+regional/IAM absence, and empty Terraform state before the next deployment.
+Total-slot p50 for B8/32/128/512 was `247.31/291.63/683.25/2155.06 ms`
+at n4, `299.60/480.86/838.76/2201.83 ms` at n7, and
+`362.15/483.55/858.03/2301.66 ms` at n10. The ignored analysis report
+`results/analysis/i39-c8i-matrix-20261006/GATE.md` records all raw roots,
+checksum-manifest hashes, descriptive p95, and non-additive mean phase fields.
+Accept these as feasibility and descriptive latency evidence only. The gate
+for starting the six separate 1,000-observation phases is now satisfied;
+no p99 or completed full-matrix claim follows from the 30-run cells.
+
 The initially launched n4 B8/32/128 `latency` phase
 `bloc-ec2-i39-tr-n4-b8to128-2xl-w8-f1` was stopped before measurement when
 this ordering was clarified. It is an invalid diagnostic with zero measured

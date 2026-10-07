@@ -352,6 +352,17 @@ Accept these as feasibility and descriptive latency evidence only. The gate
 for starting the six separate 1,000-observation phases is now satisfied;
 no p99 or completed full-matrix claim follows from the 30-run cells.
 
+The n4 B8/32/128 1,000-observation attempt
+`bloc-ec2-i39-tr-n4-b8to128-2xl-w8-f2` was stopped at the user's request
+while measurement was running. It has no retained measurement files and is
+an invalid diagnostic, not an accepted full-phase cell. Manual Terraform
+destroy removed 39 resources, all three temporary key pairs were deleted,
+the final cleanup validator passed, and an independent authenticated
+regional/IAM audit and Terraform state check found zero resources. Its 22
+retained files passed checksum verification; checksum-manifest SHA-256 is
+`73029b7cad720bdafc16906e5a39f309fddea3126702cf30a4af62f0315f791d`.
+The 1,000-observation continuation is deferred until the user resumes it.
+
 The initially launched n4 B8/32/128 `latency` phase
 `bloc-ec2-i39-tr-n4-b8to128-2xl-w8-f1` was stopped before measurement when
 this ordering was clarified. It is an invalid diagnostic with zero measured

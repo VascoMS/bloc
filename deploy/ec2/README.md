@@ -383,6 +383,13 @@ latency, and phase means are in the ignored
 separate 1,000-observation full phases under the same frozen source, images,
 bundles, 2xlarge 8/8 setting, and $60 gross campaign stop ceiling; verify
 cleanup before every subsequent phase. Gate rows do not support p99.
+The user deferred the full campaign after the first n4 B8/32/128 phase had
+begun measuring. Attempt `bloc-ec2-i39-tr-n4-b8to128-2xl-w8-f2` was stopped
+before completion and has no retained measurement files. It is an invalid
+diagnostic with verified manual destroy, three deleted temporary keys,
+independent authenticated AWS absence, empty Terraform state, and a sealed
+22-file checksum inventory. Resume full phases only on a new unique arm ID
+after fresh preflight; do not treat this attempt as latency evidence.
 
 The historical issue #30 n10 T3 capacity preflight was 11 `t3.small`
 instances including the controller,

@@ -868,8 +868,10 @@ release-candidate configuration contract are defined in
    `codex/combine-failure-and-parallel-shares` (decisions 0039 and 0040). `main` now
    contains the issue #39 implementation through `14af232`. The branch changes
    runtime behavior after frozen source `b718bed`, so the accepted 12-cell gate
-   remains the baseline before this change. A new campaign needs a new frozen
-   source and its own 30-attempt gate, plus campaign-contract support for
+   remains the baseline before this change. One n10/B512 three-region arm of
+   source `eb7be30` passed 30/30 on 2026-12-28 with total-slot p50 `2001.85 ms`
+   (October: `2301.66 ms`); the other 11 cells have not run on this source. A new
+   campaign still needs its own full 30-attempt gate, plus campaign-contract support for
    `max_share_workers`. Cluster configs must be regenerated to include
    verification keys.
 2. Hold issue #39's six 1,000-observation phases until the user resumes them.

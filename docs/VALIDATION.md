@@ -375,6 +375,28 @@ checksum-manifest SHA-256 is
 `c5377d80aa48492a6f40fead9dbf2d82d85347522ed595a1aa1a9ba01b9ef6b1`.
 Its immutable raw root is in the frozen-source worktree's `results/ec2/`.
 
+On 2026-12-28 one three-region n10/B512 `extension-pilot` arm ran from source
+`eb7be30` (decisions 0039 and 0040), with the same 2xlarge 8/8 setting, seed,
+12-second deadline, CRS, secrets, and encrypted corpus as the October gate. New
+images were BLOC
+`sha256:094d4229ce5a18f4e26e6e481099b4691a923cbc9c6172ad10b852fce9f0cb9c` and
+mempool `sha256:a0c424ac0275839132d1091317cf52e836615a36978c4c53b0a278c5e43dbd2a`.
+All 30 measured attempts were successful, consistent, and deadline-met, with one
+combine per slot and no rejected shares, lists, or ciphertexts. Total-slot
+p50/p95 was `2001.85/2111.13 ms`, against `2301.66/2346.67 ms` for October's gate
+arm. Mean stage times moved as expected from checking capsule proofs once:
+merge + plan `178.25` to `237.99 ms`, threshold wait `344.61` to `74.58 ms`, and
+combine `879.74` to `822.48 ms`; ACS was `786.66` and `775.94 ms`. Phase and
+cleanup validators passed, Terraform destroyed 45 resources, and an independent
+authenticated audit found nothing left. The raw root is
+`results/ec2/bloc-ec2-shareproof-tr-n10-b512-2xl-w8-g1/` (449 files, checksum
+manifest SHA-256
+`714fa522ad7459e97726fd8ed14309c20d0d55efb8ec6bfd06f21c3d064d5584`); the ignored
+comparison is in `results/analysis/share-proofs-aws-20261228/`. This is
+descriptive evidence for one cell with honest operators. The two arms ran on
+different days, the net change does not isolate the cost of share proofs, and the
+rows must not be pooled or used for p99.
+
 Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
 matched-worker comparison using `2/2` and `4/4`. Each arm retains five
 warmups, 30 measured slots in three balanced blocks, trace-off

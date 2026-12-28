@@ -271,9 +271,12 @@ many unverified candidates are admitted.
 then submits one immutable job per planned sub-batch to a bounded worker pool.
 Subset enumeration inside each job remains serial and keeps its existing
 operator-order and attempt-budget semantics. Outcomes are committed in
-sub-batch order, so parallel completion cannot change plaintext order, the
-lowest reported failure, or the visible committed-attempt prefix. Later
-speculative work is discarded from caller-visible statistics.
+sub-batch order, so parallel completion cannot change plaintext order or the
+lowest reported failure, which is returned as `SubBatchError`. Once a sub-batch
+fails, no higher sub-batch starts; lower ones and work already in flight
+finish. `CombineStats` charges every attempt that ran, so a failed call with
+several workers can include attempts above the failing sub-batch. With one
+worker the attempt vector matches the serial prefix.
 
 `CombineOptions.MaxWorkers` normalizes zero to one for programmatic
 compatibility. The node configuration loader separately distinguishes omission,
@@ -281,6 +284,12 @@ which becomes one, from an explicit zero or negative value, which is invalid.
 The effective count for a nonempty plan is
 `min(configured, sub-batches, GOMAXPROCS)`. `CombineStats` reports configured
 and effective counts alongside attempts by sub-batch.
+
+`MakeSharesBounded` generates one operator's shares for all planned sub-batches
+with the same kind of worker bound. It hands shares to its caller one at a time
+in sub-batch order as soon as each ordered share is ready, stops at the lowest
+failing sub-batch or first caller error, and joins its workers before
+returning. Zero workers means one.
 
 ## Determinism And Invariants
 
@@ -313,9 +322,10 @@ and effective counts alongside attempts by sub-batch.
 ## Concurrency And Ownership
 
 The cluster-facing library internally parallelizes independent planned
-sub-batches only within `CombineSharesBounded`; it does not make the whole
+sub-batches within `CombineSharesBounded` and `MakeSharesBounded`; it does not
+make the whole
 `ClusterBTE` object generally concurrent. A node still serializes encryption
-through its input lock, performs local share generation in one ACS-output
+through its input lock, starts local share generation from one ACS-output
 handler, and admits at most one combine through its node-level single-flight
 claim. Independent BTE objects may be used by independent nodes.
 

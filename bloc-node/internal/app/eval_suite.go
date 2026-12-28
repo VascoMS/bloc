@@ -307,7 +307,7 @@ func evalSuite(args []string) error {
 					orderIndex++
 					runID := fmt.Sprintf("%s-r%03d-%s", phase.name, iteration, scenario.ID)
 					runDir := filepath.Join(options.OutDir, "runs", runID)
-					run, runErr := runLocalExperiment(self, runDir, runID, scenario.Nodes, scenario.Threshold, options.BMax, scenario.BatchSize, options.TxSize, options.TxGas, options.FeeStart, options.FeeStep, 0, 0, options.MaxCombineWorkers, options.MaxDecodeWorkers, options.BasePort, options.Timeout, "", options.ACSTrace, options.StreamMode)
+					run, runErr := runLocalExperiment(self, runDir, runID, scenario.Nodes, scenario.Threshold, options.BMax, scenario.BatchSize, options.TxSize, options.TxGas, options.FeeStart, options.FeeStep, 0, 0, options.MaxCombineWorkers, options.MaxDecodeWorkers, 0, options.BasePort, options.Timeout, "", options.ACSTrace, options.StreamMode)
 					run.ScenarioID, run.Phase, run.Iteration, run.OrderIndex = scenario.ID, phase.name, iteration, orderIndex
 					run.ScheduleSeed = options.Seed
 					run.PlannedScenarioRuns = options.Repetitions

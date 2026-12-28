@@ -1,6 +1,6 @@
 # Status
 
-- Last reviewed: `2026-10-03`
+- Last reviewed: `2026-12-28`
 - Active milestone: `M5. Performance, Scaling, And Resource Evidence`
 - Latest completed milestone: `M4. Evaluation Readiness And Prototype Hardening`
 - Last known good source: `7d462dc58e6c6a2f763deeded120cd9891fecd63`
@@ -863,7 +863,14 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Hold issue #39's six 1,000-observation phases until the user resumes them.
+1. Review and integrate the local branch
+   `codex/combine-failure-and-parallel-shares` (decision 0039). `main` now
+   contains the issue #39 implementation through `14af232`. The branch changes
+   runtime behavior after frozen source `b718bed`, so the accepted 12-cell gate
+   remains the baseline before this change. A new campaign needs a new frozen
+   source and its own 30-attempt gate, plus campaign-contract support for
+   `max_share_workers`.
+2. Hold issue #39's six 1,000-observation phases until the user resumes them.
    The 12 n4/n7/n10 × B8/32/128/512 30-attempt gates have passed. When
    resumed, use `c8i.2xlarge` 8/8 from frozen source `b718bed`, unique new
    arm IDs, and separate B8/32/128 `latency` and B512 `extension-full` phases
@@ -871,40 +878,40 @@ release-candidate configuration contract are defined in
    the $60 gross campaign stop ceiling before each deployment, and prove
    authenticated cleanup before the next. Use issue #38's result methodology;
    keep gate, historical, and both stopped invalid diagnostics distinct.
-2. Preserve issue #35's complete local bounded-decode campaign and issues #36
+3. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts
    as invalid diagnostics. Keep matched n4/n7 C8i comparisons separate from
    lower-batch historical rows; issue #39 owns the now-authorized n10 and
    subsequent full-matrix scope. Post issue #36's validation outcome only after the
    rejected GitHub publication receives explicit approval.
-3. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
+4. Preserve `bloc-ec2-i30-tr-n4-b512-p2` as the complete serial-combine
    n4/batch-512 negative performance boundary. Issue #33 owns the accepted
    bounded parallel-combine evidence; do not reinterpret the old artifact as
    evidence for that architecture.
-4. Keep issue #33 source `7d462dc58e6c6a2f763deeded120cd9891fecd63`,
+5. Keep issue #33 source `7d462dc58e6c6a2f763deeded120cd9891fecd63`,
    its recorded image digests, and its three BMax-512 worker-two bundles bound
    to that historical campaign. Issue #39 requires a newly frozen source,
    image pair, and matched-worker bundles; do not reuse the pre-fix image or
    relabel older artifacts as issue #39 evidence.
-5. Keep source-`95a3d039` BMax-128 and source-`e632b04` BMax-512 preliminary
+6. Keep source-`95a3d039` BMax-128 and source-`e632b04` BMax-512 preliminary
    rows labeled separately; never pool them into one latency distribution and
    do not publish p99 from any 30- or 100-observation cell.
-6. Retain the accepted `n=10,b=8/32/128` cells as eligible for later full
+7. Retain the accepted `n=10,b=8/32/128` cells as eligible for later full
    continuations, but keep the new worker-two B=512 rows separate. The n10/B=512
    cell is a negative performance boundary and does not qualify for a
    continuation.
-7. Keep issues #36/#37's separate n4/n7 AWS rows, issue #33's phase breakdown,
+8. Keep issues #36/#37's separate n4/n7 AWS rows, issue #33's phase breakdown,
    issue #34's local combine-worker curve, and issue #35's local decode campaign
    distinct. Neither old pilot supports p99; issue #39's full cells need their
    own qualifying 1,000-observation evidence.
-8. Leave issue #15 open and paused for resource collection. Do not admit its
+9. Leave issue #15 open and paused for resource collection. Do not admit its
    resource-phase rows, rejected attempts, or any older source/image results
    into issue #30's p99 distributions.
-9. Keep selective/hash-only ECHO, GossipSub, alternate RBC, and other protocol
+10. Keep selective/hash-only ECHO, GossipSub, alternate RBC, and other protocol
    changes outside this campaign so the architectural comparison remains
    attributable.
-10. Track granular work in the [BLOC Thesis Prototype GitHub
+11. Track granular work in the [BLOC Thesis Prototype GitHub
    Project](https://github.com/users/VascoMS/projects/1) while keeping this file
    limited to milestone state, major blockers, accepted evidence, and next
    actions.

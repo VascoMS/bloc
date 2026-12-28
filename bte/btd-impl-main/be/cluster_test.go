@@ -514,7 +514,12 @@ func TestCombineSharesBoundedLowestFailure(t *testing.T) {
 					serialError = err.Error()
 				}
 				require.Equal(t, serialError, err.Error())
-				require.Equal(t, wantAttempts, stats.AttemptsBySubBatch)
+				if workers == 1 {
+					require.Equal(t, wantAttempts, stats.AttemptsBySubBatch)
+				} else {
+					// Work already in flight when the failure appears is charged too.
+					require.Equal(t, wantAttempts[:firstFailure+1], stats.AttemptsBySubBatch[:firstFailure+1])
+				}
 				require.Equal(t, workers, stats.ConfiguredWorkers)
 				require.Equal(t, workers, stats.EffectiveWorkers)
 			}

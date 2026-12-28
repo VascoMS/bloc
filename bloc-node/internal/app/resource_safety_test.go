@@ -318,3 +318,41 @@ func testDecryptionShare(node *Node, operatorID, subBatchID int, batchID [32]byt
 		Share:      &share.PubShare{I: uint32(operatorID), V: point},
 	}
 }
+
+func TestResourceLimitsRejectInvalidShareWorkers(t *testing.T) {
+	for _, raw := range []string{
+		`{"max_share_workers":0}`,
+		`{"max_share_workers":-1}`,
+		`{"max_share_workers":65}`,
+	} {
+		t.Run(raw, func(t *testing.T) {
+			var limits ResourceLimits
+			err := json.Unmarshal([]byte(raw), &limits)
+			if err == nil {
+				cfg := ConfigFile{Limits: limits}
+				normalizeConfig(&cfg)
+				err = validateResourceLimits(cfg.Limits)
+			}
+			if err == nil || !strings.Contains(err.Error(), "limits.max_share_workers") {
+				t.Fatalf("invalid max_share_workers error = %v", err)
+			}
+		})
+	}
+}
+
+// Frozen campaign inputs are compared byte for byte and read by strict
+// decoders, so an unset share limit must not appear in generated documents.
+func TestResourceLimitsLeaveOmittedShareWorkersOut(t *testing.T) {
+	cfg := ConfigFile{}
+	normalizeConfig(&cfg)
+	if err := validateResourceLimits(cfg.Limits); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(cfg.Limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "max_share_workers") {
+		t.Fatalf("omitted share workers were written: %s", raw)
+	}
+}

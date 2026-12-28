@@ -28,6 +28,7 @@ const (
 	absoluteMaxCombineAttemptsPerSubBatch       = 4096
 	absoluteMaxCombineWorkers                   = 64
 	absoluteMaxDecodeWorkers                    = 64
+	absoluteMaxShareWorkers                     = 64
 	minimumEnvelopeHeadroomBytes                = 64 << 10
 
 	streamModeFresh           = "fresh"
@@ -70,11 +71,14 @@ type ResourceLimits struct {
 	MaxCombineAttemptsPerSubBatch int `json:"max_combine_attempts_per_sub_batch,omitempty"`
 	MaxCombineWorkers             int `json:"max_combine_workers,omitempty"`
 	MaxDecodeWorkers              int `json:"max_decode_workers,omitempty"`
-	explicitZeroProposal          bool
-	explicitZeroEnvelope          bool
-	explicitZeroCombineAttempts   bool
-	explicitZeroCombineWorkers    bool
-	explicitZeroDecodeWorkers     bool
+	// MaxShareWorkers stays zero when omitted, which means one worker, so that
+	// existing frozen campaign documents do not change.
+	MaxShareWorkers             int `json:"max_share_workers,omitempty"`
+	explicitZeroProposal        bool
+	explicitZeroEnvelope        bool
+	explicitZeroCombineAttempts bool
+	explicitZeroCombineWorkers  bool
+	explicitZeroDecodeWorkers   bool
 }
 
 func defaultResourceLimits() ResourceLimits {
@@ -339,6 +343,8 @@ type Metrics struct {
 	CombineWorkersEffective      int              `json:"combine_workers_effective"`
 	DecodeWorkersConfigured      int              `json:"decode_workers_configured"`
 	DecodeWorkersEffective       int              `json:"decode_workers_effective"`
+	ShareWorkersConfigured       int              `json:"share_workers_configured"`
+	ShareWorkersEffective        int              `json:"share_workers_effective"`
 	SharesNeededPerSub           int              `json:"shares_needed_per_sub_batch"`
 	OutboundMessages             map[string]int   `json:"outbound_messages"`
 	InboundMessages              map[string]int   `json:"inbound_messages"`

@@ -32,6 +32,7 @@ func genConfig(args []string) error {
 	maxCombineAttempts := fs.Int("max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "cumulative threshold-subset attempts per sub-batch")
 	maxCombineWorkers := fs.Int("max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
 	maxDecodeWorkers := fs.Int("max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
+	maxShareWorkers := fs.Int("max-share-workers", 0, "maximum concurrent BTE share-generation workers; 0 omits the limit and uses one")
 	acsTrace := fs.Bool("acs-trace", false, "enable bounded ACS diagnostic tracing")
 	streamMode := fs.String("stream-mode", streamModeFresh, "libp2p envelope streams: fresh, persistent, or persistent-lanes")
 	providerMode := fs.String("provider", "direct", "inclusion-list provider: direct or mempool-http")
@@ -68,6 +69,7 @@ func genConfig(args []string) error {
 		MaxCombineAttemptsPerSubBatch: *maxCombineAttempts,
 		MaxCombineWorkers:             *maxCombineWorkers,
 		MaxDecodeWorkers:              *maxDecodeWorkers,
+		MaxShareWorkers:               *maxShareWorkers,
 	}
 	fs.Visit(func(flag *flag.Flag) {
 		if flag.Name == "max-decode-workers" && *maxDecodeWorkers == 0 {

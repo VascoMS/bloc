@@ -869,3 +869,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: This exposes correctness, worker-bound, deadline, and deployment failures on every selected setting before committing to longer, more expensive runs. The existing frozen runner and images support each exact pilot cell without a source change.
 - Consequences: The prematurely launched n4 lower-batch full phase is an invalid diagnostic with zero measured observations and verified cleanup. Gate attempts remain separate from eventual 1,000-observation distributions and cannot support p99. Each gate cell needs its own unique arm ID, checksum manifest, and evidence decision.
 - Related files: `docs/STATUS.md`, `docs/VALIDATION.md`, `deploy/ec2/README.md`, `scripts/lib/final-campaign-contract.sh`
+
+## 0039. Stop failed combines early, fail undecryptable slots, and bound share generation separately
+
+- Date: 2026-12-28
+- Status: Accepted
+- Context: A review of the parallel implementation found that a failed combine always ran every sub-batch, although the serial loop stopped at the first failure, and that attempts above the failing sub-batch were reported as zero. It also found that a ciphertext with a valid proof but an altered AEAD payload left a slot with neither a result nor a failure. Local share generation was still serial and takes about 300 ms at B=512 on `c8i.2xlarge`.
+- Options considered: keep reporting only the serial attempt prefix; reuse `max_combine_workers` for share generation; drop only the undecryptable ciphertext.
+- Decision: Start no higher sub-batch after a failure, and charge every attempt that ran. This replaces the attempt-reporting rule in decision 0031 for failed multi-worker calls; lowest-failure selection is unchanged. Record a terminal `combine` failure when a budget is spent or every operator's share for the failing sub-batch has been tried. Add an optional `limits.max_share_workers`, defaulting to one.
+- Rationale: Charging real work keeps the recovery budget a bound on CPU use. A separate limit keeps phase attribution clear, for the reason that decode has its own limit. Dropping a ciphertext would change which transactions a slot commits to, so it is left as an open protocol question.
+- Consequences: Attempt counts of failed multi-worker combines can vary with scheduling. A slot with an undecryptable payload and a missing operator share still ends only at the evaluator deadline. Campaign identity, bundle, remote-evaluator, and validator contracts must carry the share limit before any campaign uses more than one share worker. Runtime changes need a newly frozen source; existing evidence stays bound to its own source and must not be pooled with later runs.
+- Related files: `bte/btd-impl-main/be/combine_parallel.go`, `bte/btd-impl-main/be/share_parallel.go`, `bloc-node/internal/app/node.go`, `docs/modules/bte.md`, `docs/modules/bloc-node.md`

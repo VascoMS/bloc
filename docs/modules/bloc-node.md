@@ -337,14 +337,23 @@ Planning failure records reason `planning`.
 ### Local shares
 
 After committing the plan and measurement boundaries, the node calls
-`MakeShare` once per sub-batch unless the `withhold-share` fault is active. It
-adds its own share locally before serializing and sending it to every other
-operator. `corrupt-share` mutates only the transmitted point, not the local
+`MakeSharesBounded` unless the `withhold-share` fault is active. Up to
+`limits.max_share_workers` goroutines generate shares, while the ACS-output
+handler adds each one locally and then sends it to every other operator in
+sub-batch order. Any generation, retention, or encoding error fails the slot
+with reason `share`. `corrupt-share` mutates only the transmitted point, not the local
 copy.
 
 `shareGenerationDone` is set only after the sub-batch loop completes. Combine
 cannot start earlier even if remote threshold candidates arrive during local
 proof verification/share generation.
+
+`limits.max_share_workers` is optional. Omission means one worker and is not
+written to generated documents, so frozen campaign inputs are unchanged. An
+explicit value must be in `[1,64]`. `gen-config` and `eval-local` accept
+`--max-share-workers`. The campaign identity, bundle, remote-evaluator, and
+artifact-validation contracts do not carry this limit yet, so campaign bundles
+use one share worker.
 
 ### Inbound shares
 
@@ -376,11 +385,19 @@ It snapshots the plan, materialization prefix, canonical candidate set, share
 version, and remaining per-sub-batch budgets. The BTE library sorts by operator
 ID and searches deterministic threshold subsets serially within each sub-batch,
 while a bounded worker pool may process independent sub-batches concurrently.
-Worker completion order does not change original-position output, the lowest
-reported failing sub-batch, or the committed attempt vector. Attempt statistics
-are charged back to slot state, so a new share can trigger one retry but cannot
+Worker completion order does not change original-position output or the lowest
+reported failing sub-batch. After a failure no higher sub-batch starts. Every
+attempt that ran, including work already in flight, is charged to slot state, so a new share can trigger one retry but cannot
 reset work already consumed. A sub-batch that exhausts its configured budget
-permanently fails closed for that slot. Candidates are still not publicly
+permanently fails closed for that slot.
+
+A failed combine becomes a terminal slot failure with reason `combine` when no
+later share can help: a sub-batch budget is spent, or the failing sub-batch
+already had a candidate from every configured operator. The second case covers a
+ciphertext whose proof is valid but whose AEAD payload cannot be opened. While
+an operator's share is still missing, that case looks the same as one bad share,
+so the slot stays open and only the evaluator deadline ends it. The slot fails
+as a whole; the bad ciphertext is not dropped. Candidates are still not publicly
 verifiable; the bounded search is the prototype fallback rather than proof of
 production-grade share validity.
 
@@ -497,8 +514,8 @@ arrays and an empty `BatchID`, marks metrics finalized, and transitions to
 - Subset recovery is deterministic and consumes a cumulative configured budget
   per sub-batch across retries; exhaustion prevents further combine work.
 - Combine worker concurrency is bounded, while subset enumeration within one
-  sub-batch remains serial; parallel completion preserves the serial failure
-  and committed-attempt contract.
+  sub-batch remains serial; parallel completion preserves the lowest reported
+  failure, and all attempts that ran consume budget.
 - Results preserve selected order even though cryptography executes by
   sub-batch.
 - Old-slot envelopes are discarded before metrics and state mutation.

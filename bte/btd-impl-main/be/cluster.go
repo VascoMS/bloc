@@ -120,8 +120,9 @@ type CombineOptions struct {
 	MaxWorkers              int
 }
 
-// CombineStats reports committed cryptographic subset attempts by sub-batch,
-// through the first failing sub-batch. Later speculative work is not committed.
+// CombineStats reports every cryptographic subset attempt that ran, by
+// sub-batch. With several workers a failed call can include attempts above the
+// lowest failing sub-batch, because that work was already in flight.
 // Worker counts are normalized before preflight and do not imply jobs ran.
 type CombineStats struct {
 	AttemptsBySubBatch []int
@@ -563,12 +564,9 @@ func (c *ClusterBTE) CombineSharesBounded(plan BatchPlan, shares []DecryptionSha
 		return nil, stats, err
 	}
 	// Outcomes are indexed by sub-batch, independently of completion order.
-	// Preserve serial failure selection and commit no attempts beyond it.
-	for subBatchID, outcome := range outcomes {
-		stats.AttemptsBySubBatch[subBatchID] = outcome.attempts
-		if outcome.err != nil {
-			return nil, stats, fmt.Errorf("sub-batch %d: %w", subBatchID, outcome.err)
-		}
+	stats.AttemptsBySubBatch, err = commitSubBatchOutcomes(outcomes)
+	if err != nil {
+		return nil, stats, err
 	}
 	results := make([]PlaintextResult, c.planSize(plan))
 	for _, outcome := range outcomes {

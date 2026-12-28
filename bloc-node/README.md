@@ -109,7 +109,9 @@ The v2 defaults are 8 MiB per encoded proposal, 16 MiB per inbound/outbound
 envelope, and 256 cumulative recovery attempts per sub-batch. Share candidates
 are restricted to authenticated configured operators, one batch identity, and
 one point per sub-batch; planning prunes the pre-plan `N*BMax` bound to
-`N*alpha`. `limits.max_combine_workers` defaults to one only when omitted;
+`N*alpha`. `limits.max_share_workers` (`--max-share-workers` on `gen-config` and
+`eval-local`) bounds concurrent local share generation and means one when
+omitted. `limits.max_combine_workers` defaults to one only when omitted;
 explicit zero, negative, and over-bound values fail validation. Old v2 files
 without `limits` receive the compatibility defaults.
 `limits.max_decode_workers` follows the same omission-to-one compatibility

@@ -88,3 +88,29 @@ func decodeMetricsTestNode(t *testing.T, ciphertexts int) (*Node, []hbbft.Accept
 	}
 	return node, []hbbft.AcceptedBatch{{ProposerID: 0, Batch: encodedList}}
 }
+
+func TestHandleACSOutputUsesConfiguredShareWorkers(t *testing.T) {
+	previous := runtime.GOMAXPROCS(2)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	node, batches := decodeMetricsTestNode(t, 4)
+	node.faults = FaultConfig{}
+	node.nodeIDs = []uint64{0}
+	node.peers = map[uint64]NodeConfig{0: {ID: 0}}
+	node.suite = newSuite()
+	node.cfg.Limits.MaxShareWorkers = 2
+
+	node.handleACSOutput(&hbbft.SlotOutput{Slot: 1, OrderedBatches: batches})
+
+	if node.failure != nil {
+		t.Fatalf("slot failed: %+v", node.failure)
+	}
+	if !node.shareGenerationDone {
+		t.Fatal("share generation did not complete")
+	}
+	if got, want := node.metrics.SharesGenerated, len(node.plan.SubBatches); got != want || want < 2 {
+		t.Fatalf("generated shares = %d, want %d", got, want)
+	}
+	if node.metrics.ShareWorkersConfigured != 2 || node.metrics.ShareWorkersEffective != 2 {
+		t.Fatalf("share workers = %d/%d, want 2/2", node.metrics.ShareWorkersConfigured, node.metrics.ShareWorkersEffective)
+	}
+}

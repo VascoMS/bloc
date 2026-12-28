@@ -141,7 +141,7 @@ func TestEvalLocalWorkersReachRunAndGeneratedConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	run, err := runLocalExperiment(fakeExecutable, filepath.Join(root, "run"), "run", 4, 3, 8, 8, 128, 21000, 1000, 1, 0, 0, 2, 2, 24000, time.Second, "", false, streamModeFresh)
+	run, err := runLocalExperiment(fakeExecutable, filepath.Join(root, "run"), "run", 4, 3, 8, 8, 128, 21000, 1000, 1, 0, 0, 2, 2, 3, 24000, time.Second, "", false, streamModeFresh)
 	if err == nil {
 		t.Fatal("fake gen-config unexpectedly succeeded")
 	}
@@ -156,6 +156,12 @@ func TestEvalLocalWorkersReachRunAndGeneratedConfig(t *testing.T) {
 		t.Fatal(readErr)
 	}
 	args := strings.Fields(string(data))
+	if !strings.Contains(strings.Join(args, " "), "--max-share-workers 3") {
+		t.Fatalf("generated config args omit max share workers: %v", args)
+	}
+	if got := run.MaxShareWorkers; got != 3 {
+		t.Fatalf("run max share workers = %d, want 3", got)
+	}
 	found := false
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == "--max-combine-workers" && args[i+1] == "2" {

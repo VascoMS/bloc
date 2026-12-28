@@ -212,8 +212,13 @@ only input order used to compute `BatchID` and original positions.
   cannot change `BatchID` or the fail-closed slot outcome.
 - **Deterministic parallel combine:** workers may complete sub-batches in any
   order, but plaintexts are committed by sub-batch/original position. The
-  lowest failing sub-batch wins, and only its prefix of attempt statistics is
-  visible, matching the serial contract.
+  lowest failing sub-batch wins, no higher sub-batch starts after a failure, and
+  every attempt that ran is charged to the slot's recovery budget.
+- **Bounded share generation:** a separate worker count bounds concurrent local
+  share generation; shares are still retained and sent in sub-batch order.
+- **Terminal combine failure:** a slot fails with reason `combine` once its
+  recovery budget is spent or every operator's share for the failing sub-batch
+  has been tried. The selected set is never filtered or refilled.
 - **Ownership:** successful decoding fixes `BatchID` from accepted wire bytes;
   later caller mutation cannot change decoded ciphertexts or planning identity.
 - **Fail-closed selected data:** malformed accepted lists or selected BTE

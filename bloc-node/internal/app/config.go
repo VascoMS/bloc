@@ -119,6 +119,7 @@ func (limits *ResourceLimits) UnmarshalJSON(data []byte) error {
 		MaxCombineAttemptsPerSubBatch *int `json:"max_combine_attempts_per_sub_batch"`
 		MaxCombineWorkers             *int `json:"max_combine_workers"`
 		MaxDecodeWorkers              *int `json:"max_decode_workers"`
+		MaxShareWorkers               *int `json:"max_share_workers"`
 	}
 	var wire wireLimits
 	decoder := json.NewDecoder(bytes.NewReader(data))
@@ -145,6 +146,12 @@ func (limits *ResourceLimits) UnmarshalJSON(data []byte) error {
 	if wire.MaxDecodeWorkers != nil {
 		limits.MaxDecodeWorkers = *wire.MaxDecodeWorkers
 		limits.explicitZeroDecodeWorkers = *wire.MaxDecodeWorkers == 0
+	}
+	if wire.MaxShareWorkers != nil {
+		if *wire.MaxShareWorkers == 0 {
+			return fmt.Errorf("limits.max_share_workers must be in [1,%d]", absoluteMaxShareWorkers)
+		}
+		limits.MaxShareWorkers = *wire.MaxShareWorkers
 	}
 	return nil
 }
@@ -296,6 +303,9 @@ func validateResourceLimits(limits ResourceLimits) error {
 	}
 	if limits.MaxDecodeWorkers < 0 || limits.MaxDecodeWorkers > absoluteMaxDecodeWorkers || (limits.MaxDecodeWorkers == 0 && limits.explicitZeroDecodeWorkers) {
 		return fmt.Errorf("limits.max_decode_workers must be in [1,%d]", absoluteMaxDecodeWorkers)
+	}
+	if limits.MaxShareWorkers < 0 || limits.MaxShareWorkers > absoluteMaxShareWorkers {
+		return fmt.Errorf("limits.max_share_workers must be in [1,%d]", absoluteMaxShareWorkers)
 	}
 	return nil
 }

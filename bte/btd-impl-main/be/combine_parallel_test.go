@@ -1,7 +1,9 @@
 package be
 
 import (
+	"errors"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -186,5 +188,76 @@ func TestRunSubBatchJobsRejectsInvalidIDs(t *testing.T) {
 				t.Fatal("runSubBatchJobs invoked combine for invalid jobs")
 			}
 		})
+	}
+}
+
+func TestRunSubBatchJobsStopsStartingWorkAfterFailure(t *testing.T) {
+	jobs := []preparedSubBatch{{id: 0}, {id: 1}, {id: 2}, {id: 3}, {id: 4}}
+	var ran []int
+	outcomes, err := runSubBatchJobs(1, jobs, func(job preparedSubBatch) subBatchOutcome {
+		ran = append(ran, job.id)
+		outcome := subBatchOutcome{attempts: 1}
+		if job.id == 1 {
+			outcome.err = errors.New("bad share")
+		}
+		return outcome
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(ran, []int{0, 1}) {
+		t.Fatalf("ran sub-batches %v, want [0 1]", ran)
+	}
+	if outcomes[1].err == nil {
+		t.Fatal("failing outcome was not retained")
+	}
+}
+
+// A higher sub-batch failing first must not hide a lower failure that is still
+// running, and must not let unstarted higher sub-batches begin.
+func TestRunSubBatchJobsKeepsLowerInFlightFailure(t *testing.T) {
+	jobs := []preparedSubBatch{{id: 0}, {id: 1}, {id: 2}, {id: 3}}
+	higherFailed := make(chan struct{})
+	var calls atomic.Int32
+	outcomes, err := runSubBatchJobs(2, jobs, func(job preparedSubBatch) subBatchOutcome {
+		calls.Add(1)
+		switch job.id {
+		case 0:
+			<-higherFailed
+			return subBatchOutcome{attempts: 1, err: errors.New("lower")}
+		case 1:
+			close(higherFailed)
+			return subBatchOutcome{attempts: 1, err: errors.New("higher")}
+		default:
+			return subBatchOutcome{attempts: 1}
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if outcomes[0].err == nil || outcomes[0].err.Error() != "lower" {
+		t.Fatalf("lower failure = %v, want lower", outcomes[0].err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("started %d sub-batches, want only the two already in flight", got)
+	}
+}
+
+func TestCommitSubBatchOutcomesChargesSpeculativeAttempts(t *testing.T) {
+	attempts, err := commitSubBatchOutcomes([]subBatchOutcome{
+		{id: 0, attempts: 1},
+		{id: 1, attempts: 4, err: errors.New("bad share")},
+		{id: 2, attempts: 2, err: errors.New("later failure")},
+		{id: 3},
+	})
+	if !slices.Equal(attempts, []int{1, 4, 2, 0}) {
+		t.Fatalf("attempts = %v, want every started attempt charged", attempts)
+	}
+	var failure *SubBatchError
+	if !errors.As(err, &failure) || failure.SubBatchID != 1 {
+		t.Fatalf("failure = %v, want lowest failing sub-batch 1", err)
+	}
+	if err.Error() != "sub-batch 1: bad share" {
+		t.Fatalf("error text changed: %q", err)
 	}
 }

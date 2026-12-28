@@ -765,33 +765,16 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	n.refreshMetricsLocked()
 	n.mu.Unlock()
 	log.Printf("event=acs_decision node_id=%d slot=%d agreed_lists=%d agreed_candidates=%d selected_txs=%d selected_gas=%d batch_id=%s sub_batches=%d", n.self.ID, n.id, len(agreed.Lists), agreed.TotalItems, decodedBatch.Len(), merged.SelectedGas, hex.EncodeToString(plan.BatchID[:]), len(plan.SubBatches))
-	for subBatchID := range plan.SubBatches {
-		if n.faults.WithholdShare {
-			continue
-		}
-		d, err := n.cluster.MakeShare(n.secret, plan, subBatchID)
+	if !n.faults.WithholdShare {
+		stats, err := n.cluster.MakeSharesBounded(n.secret, plan, n.cfg.Limits.MaxShareWorkers, n.publishOwnShare)
+		n.mu.Lock()
+		n.metrics.ShareWorkersConfigured = stats.ConfiguredWorkers
+		n.metrics.ShareWorkersEffective = stats.EffectiveWorkers
+		n.mu.Unlock()
 		if err != nil {
-			log.Printf("make share %d: %v", subBatchID, err)
+			log.Printf("generate shares: %v", err)
 			n.markSlotFailed("share")
 			return
-		}
-		if err := n.addShare(d); err != nil {
-			log.Printf("add own share: %v", err)
-			return
-		}
-		wire, err := n.marshalShare(d)
-		if err != nil {
-			log.Printf("marshal share: %v", err)
-			n.markSlotFailed("share")
-			return
-		}
-		if n.faults.CorruptShare {
-			wire.PointHex = corruptHex(wire.PointHex)
-		}
-		for _, peer := range n.nodeIDs {
-			if peer != n.self.ID {
-				n.sendEnvelope(peer, WireEnvelope{From: n.self.ID, Kind: "share", Slot: n.id, Share: &wire})
-			}
 		}
 	}
 	n.mu.Lock()
@@ -805,6 +788,26 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	}
 	n.mu.Unlock()
 	n.tryCombine()
+}
+
+// publishOwnShare retains one local share and sends it to every other operator.
+func (n *Node) publishOwnShare(d be.DecryptionShare) error {
+	if err := n.addShare(d); err != nil {
+		return fmt.Errorf("add own share: %w", err)
+	}
+	wire, err := n.marshalShare(d)
+	if err != nil {
+		return fmt.Errorf("marshal share: %w", err)
+	}
+	if n.faults.CorruptShare {
+		wire.PointHex = corruptHex(wire.PointHex)
+	}
+	for _, peer := range n.nodeIDs {
+		if peer != n.self.ID {
+			n.sendEnvelope(peer, WireEnvelope{From: n.self.ID, Kind: "share", Slot: n.id, Share: &wire})
+		}
+	}
+	return nil
 }
 
 func (n *Node) captureACSTrace(out *hbbft.SlotOutput) {
@@ -919,6 +922,9 @@ func (n *Node) tryCombine() {
 	n.recordCombineStats(stats)
 	if err != nil {
 		log.Printf("combine shares: %v", err)
+		if n.combineCannotRecover(attempt, err) {
+			n.markSlotFailed("combine")
+		}
 		if n.finishFailedCombine(attempt.shareVersion) {
 			n.tryCombine()
 		}
@@ -1048,6 +1054,30 @@ func (n *Node) recordDecodeStats(stats be.DecodeStats) {
 	defer n.mu.Unlock()
 	n.metrics.DecodeWorkersConfigured = stats.ConfiguredWorkers
 	n.metrics.DecodeWorkersEffective = stats.EffectiveWorkers
+}
+
+// combineCannotRecover reports whether no future share can change a failed
+// combine: either an attempt budget is spent, or the failing sub-batch already
+// had a candidate from every operator and no threshold subset of them worked.
+func (n *Node) combineCannotRecover(attempt combineAttempt, err error) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for _, left := range n.combineAttemptsLeft {
+		if left <= 0 {
+			return true
+		}
+	}
+	var failure *be.SubBatchError
+	if !errors.As(err, &failure) {
+		return false
+	}
+	candidates := 0
+	for _, candidate := range attempt.shares {
+		if candidate.SubBatchID == failure.SubBatchID {
+			candidates++
+		}
+	}
+	return candidates == n.cfg.N
 }
 
 // finishFailedCombine releases the single-flight claim and reports whether a

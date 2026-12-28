@@ -187,8 +187,9 @@ pooling the old rows. The development candidate keeps trace-off
 `persistent-lanes`, broadcast ECHO, and disabled selective/hash-only ECHO, and
 sets `max_combine_workers=2` only in newly frozen BMax-512 bundles. Sub-batches
 may execute concurrently, but threshold-subset enumeration within each
-sub-batch remains serial; lowest-failure and committed-attempt semantics must
-match the one-worker path.
+sub-batch remains serial; lowest-failure semantics must match the one-worker
+path. Committed attempts also had to match it at the time; decision 0039 later
+changed how failed multi-worker calls are charged.
 
 The accepted local pre-publication evidence is validation-only:
 

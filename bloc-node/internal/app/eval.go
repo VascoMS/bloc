@@ -47,6 +47,7 @@ type EvalRun struct {
 	MaxDecryptedTxs     int                `json:"max_decrypted_txs"`
 	MaxCombineWorkers   int                `json:"max_combine_workers"`
 	MaxDecodeWorkers    int                `json:"max_decode_workers"`
+	MaxShareWorkers     int                `json:"max_share_workers,omitempty"`
 	Network             string             `json:"network"`
 	StreamMode          string             `json:"stream_mode"`
 	Faults              map[uint64]string  `json:"faults,omitempty"`
@@ -80,6 +81,7 @@ func evalLocal(args []string) error {
 	maxDecryptedTxs := fs.Int("max-decrypted-txs", 0, "maximum transactions to decrypt per slot; 0 means bmax")
 	maxCombineWorkers := fs.Int("max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
 	maxDecodeWorkers := fs.Int("max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
+	maxShareWorkers := fs.Int("max-share-workers", 0, "maximum concurrent BTE share-generation workers; 0 omits the limit and uses one")
 	outDir := fs.String("out-dir", "results", "directory for run artifacts")
 	basePort := fs.Int("base-port", 21000, "base port; HTTP uses base+1000 and libp2p uses base+2000")
 	timeout := fs.Duration("timeout", 20*time.Second, "per-run timeout")
@@ -109,7 +111,7 @@ func evalLocal(args []string) error {
 		if err := os.MkdirAll(runDir, 0755); err != nil {
 			return err
 		}
-		run, err := runLocalExperiment(self, runDir, runID, *nodes, *threshold, *bmax, batchSize, *txSize, *txGas, *feeStart, *feeStep, *maxDecryptedGas, *maxDecryptedTxs, *maxCombineWorkers, *maxDecodeWorkers, *basePort+(idx*2000), *timeout, *faultRaw, false, streamModeFresh)
+		run, err := runLocalExperiment(self, runDir, runID, *nodes, *threshold, *bmax, batchSize, *txSize, *txGas, *feeStart, *feeStep, *maxDecryptedGas, *maxDecryptedTxs, *maxCombineWorkers, *maxDecodeWorkers, *maxShareWorkers, *basePort+(idx*2000), *timeout, *faultRaw, false, streamModeFresh)
 		if err != nil {
 			run.Error = err.Error()
 		}
@@ -130,7 +132,7 @@ func evalLocal(args []string) error {
 	return nil
 }
 
-func runLocalExperiment(self, runDir, runID string, nodes, threshold, bmax, batchSize, txSize int, txGas, feeStart, feeStep, maxDecryptedGas uint64, maxDecryptedTxs, maxCombineWorkers, maxDecodeWorkers, basePort int, timeout time.Duration, faultRaw string, acsTrace bool, streamMode string) (EvalRun, error) {
+func runLocalExperiment(self, runDir, runID string, nodes, threshold, bmax, batchSize, txSize int, txGas, feeStart, feeStep, maxDecryptedGas uint64, maxDecryptedTxs, maxCombineWorkers, maxDecodeWorkers, maxShareWorkers, basePort int, timeout time.Duration, faultRaw string, acsTrace bool, streamMode string) (EvalRun, error) {
 	run := EvalRun{
 		RunID:             runID,
 		Nodes:             nodes,
@@ -143,6 +145,7 @@ func runLocalExperiment(self, runDir, runID string, nodes, threshold, bmax, batc
 		MaxDecryptedTxs:   maxDecryptedTxs,
 		MaxCombineWorkers: maxCombineWorkers,
 		MaxDecodeWorkers:  maxDecodeWorkers,
+		MaxShareWorkers:   maxShareWorkers,
 		Network:           "libp2p",
 		StreamMode:        streamMode,
 		Faults:            make(map[uint64]string),
@@ -167,6 +170,9 @@ func runLocalExperiment(self, runDir, runID string, nodes, threshold, bmax, batc
 	defer os.RemoveAll(configRoot)
 	configPath := filepath.Join(configRoot, "cluster.json")
 	args := []string{"gen-config", "--nodes", strconv.Itoa(nodes), "--threshold", strconv.Itoa(run.Threshold), "--bmax", strconv.Itoa(bmax), "--base-http-port", strconv.Itoa(basePort + 1000), "--base-p2p-port", strconv.Itoa(basePort + 2000), "--max-decrypted-gas", strconv.FormatUint(maxDecryptedGas, 10), "--max-decrypted-txs", strconv.Itoa(maxDecryptedTxs), "--max-combine-workers", strconv.Itoa(maxCombineWorkers), "--max-decode-workers", strconv.Itoa(maxDecodeWorkers), "--default-tx-gas", strconv.FormatUint(txGas, 10), "--stream-mode", streamMode, "--out", configPath}
+	if maxShareWorkers != 0 {
+		args = append(args, "--max-share-workers", strconv.Itoa(maxShareWorkers))
+	}
 	if acsTrace {
 		args = append(args, "--acs-trace")
 	}

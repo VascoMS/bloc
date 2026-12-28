@@ -47,47 +47,36 @@ func NewAgreedSet(slot uint64, lists []InclusionList) AgreedInclusionSet {
 	return AgreedInclusionSet{Slot: slot, Lists: canonicalLists, Hash: hashHex(data), TotalItems: total}
 }
 
-// Merge deduplicates agreed encrypted placeholders and applies the deterministic
-// ordering and blockspace limits that define the decrypted set.
+// Merge selects the encrypted set to decrypt from the accepted lists. It visits
+// entries by descending claimed fee, and gives every list an equal quota
+// of the places and gas, so no operator can fill the batch with entries whose
+// fee and gas cannot be verified yet. Unused quota stays unused.
+//
+// The result depends only on the slot, the lists, and the configured limits,
+// and not on the order of the lists.
 func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax int) MergedEncryptedSet {
-	unique := make(map[string]mergeCandidate)
-	validated := make(map[string]EncryptedPlaceholder)
-	for _, list := range lists {
-		for _, item := range list.Items {
-			claimedHash := strings.TrimPrefix(strings.ToLower(item.Hash), "0x")
-			if prior, exists := validated[claimedHash]; claimedHash != "" && exists && placeholdersEqual(prior, item) {
-				continue
-			}
-			normalized, fee, ok := normalizePlaceholder(item)
-			if !ok {
-				continue
-			}
-			if _, exists := unique[normalized.Hash]; exists {
-				continue
-			}
-			unique[normalized.Hash] = mergeCandidate{item: normalized, fee: fee}
-			validated[normalized.Hash] = item
-		}
-	}
-	candidates := make([]mergeCandidate, 0, len(unique))
-	for _, candidate := range unique {
-		candidates = append(candidates, candidate)
-	}
-	sortCandidates(candidates)
-
 	maxTxs := EffectiveMaxDecryptedTxs(blockspace, bmax)
-	selected := make([]EncryptedPlaceholder, 0, minInt(maxTxs, len(candidates)))
+	candidates, unique := collectCandidates(slot, lists)
+	quotas := newListQuotas(len(lists), maxTxs, blockspace.MaxDecryptedGas)
+
+	selected := make([]EncryptedPlaceholder, 0, minInt(maxTxs, unique))
+	taken := make(map[string]bool, minInt(maxTxs, unique))
 	var selectedGas uint64
 	for _, candidate := range candidates {
 		item := candidate.item
 		if len(selected) >= maxTxs {
 			break
 		}
-		if blockspace.MaxDecryptedGas > 0 {
-			if item.Gas > blockspace.MaxDecryptedGas-selectedGas {
-				continue
-			}
+		if taken[item.Hash] {
+			continue
 		}
+		if blockspace.MaxDecryptedGas > 0 && item.Gas > blockspace.MaxDecryptedGas-selectedGas {
+			continue
+		}
+		if !quotas.charge(candidate.lists, item.Gas) {
+			continue
+		}
+		taken[item.Hash] = true
 		selected = append(selected, item)
 		selectedGas += item.Gas
 	}
@@ -95,10 +84,114 @@ func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax
 		Slot:         slot,
 		Items:        selected,
 		SelectedGas:  selectedGas,
-		SkippedItems: len(candidates) - len(selected),
+		SkippedItems: unique - len(selected),
 	}
 	merged.Hash = hashMergedSet(merged)
 	return merged
+}
+
+// collectCandidates returns the valid entries in selection order, with the lists
+// that contain each one, and the number of distinct ciphertexts. Copies of one
+// ciphertext with different metadata are separate candidates. A list offers each
+// ciphertext once, through its first valid entry.
+func collectCandidates(slot uint64, lists []InclusionList) ([]mergeCandidate, int) {
+	var candidates []mergeCandidate
+	versions := make(map[string][]int)
+	for position, list := range rotateLists(slot, lists) {
+		for _, item := range list.Items {
+			claimedHash := strings.TrimPrefix(strings.ToLower(item.Hash), "0x")
+			index := findVersion(candidates, versions[claimedHash], func(known mergeCandidate) bool {
+				return placeholdersEqual(known.raw, item)
+			})
+			if index < 0 {
+				normalized, fee, ok := normalizePlaceholder(item)
+				if !ok {
+					continue
+				}
+				claimedHash = normalized.Hash
+				index = findVersion(candidates, versions[claimedHash], func(known mergeCandidate) bool {
+					return placeholdersEqual(known.item, normalized)
+				})
+				if index < 0 {
+					index = len(candidates)
+					candidates = append(candidates, mergeCandidate{item: normalized, raw: item, fee: fee})
+				}
+			}
+			if offered := findVersion(candidates, versions[claimedHash], func(known mergeCandidate) bool {
+				return len(known.lists) > 0 && known.lists[len(known.lists)-1] == position
+			}); offered >= 0 {
+				continue
+			}
+			if len(candidates[index].lists) == 0 {
+				versions[claimedHash] = append(versions[claimedHash], index)
+			}
+			candidates[index].lists = append(candidates[index].lists, position)
+		}
+	}
+	sortCandidates(candidates)
+	return candidates, len(versions)
+}
+
+func findVersion(candidates []mergeCandidate, indexes []int, match func(mergeCandidate) bool) int {
+	for _, index := range indexes {
+		if match(candidates[index]) {
+			return index
+		}
+	}
+	return -1
+}
+
+// rotateLists orders lists by operator and starts at a different one each slot,
+// so that no operator is always charged first for shared entries.
+func rotateLists(slot uint64, lists []InclusionList) []InclusionList {
+	if len(lists) == 0 {
+		return nil
+	}
+	ordered := append([]InclusionList(nil), lists...)
+	sort.SliceStable(ordered, func(i, j int) bool { return ordered[i].OperatorID < ordered[j].OperatorID })
+	start := int(slot % uint64(len(ordered)))
+	return append(ordered[start:len(ordered):len(ordered)], ordered[:start]...)
+}
+
+// listQuotas tracks how much of its equal quota each accepted list has used.
+type listQuotas struct {
+	maxPlaces  int
+	maxGas     uint64
+	gasLimited bool
+	places     []int
+	gas        []uint64
+}
+
+func newListQuotas(lists, maxTxs int, maxGas uint64) *listQuotas {
+	quotas := &listQuotas{gasLimited: maxGas > 0, places: make([]int, lists), gas: make([]uint64, lists)}
+	if lists > 0 {
+		quotas.maxPlaces = (maxTxs + lists - 1) / lists
+		quotas.maxGas = maxGas / uint64(lists)
+		if maxGas%uint64(lists) != 0 {
+			quotas.maxGas++
+		}
+	}
+	return quotas
+}
+
+// charge counts one entry against the list with the most free places among those
+// that contain it and can still fit it. It reports false when none can.
+func (s *listQuotas) charge(lists []int, gas uint64) bool {
+	best := -1
+	for _, list := range lists {
+		if s.places[list] >= s.maxPlaces || (s.gasLimited && gas > s.maxGas-s.gas[list]) {
+			continue
+		}
+		if best < 0 || s.places[list] < s.places[best] {
+			best = list
+		}
+	}
+	if best < 0 {
+		return false
+	}
+	s.places[best]++
+	s.gas[best] += gas
+	return true
 }
 
 // Keep returns the set without the items for which keep reports false. Dropped
@@ -126,9 +219,13 @@ func EncryptedHashes(items []EncryptedPlaceholder) []string {
 	return out
 }
 
+// mergeCandidate is one version of an entry and the lists that contain it, in
+// rotated order. raw is the entry as first received, before normalization.
 type mergeCandidate struct {
-	item EncryptedPlaceholder
-	fee  *big.Int
+	item  EncryptedPlaceholder
+	raw   EncryptedPlaceholder
+	fee   *big.Int
+	lists []int
 }
 
 func normalizePlaceholder(item EncryptedPlaceholder) (EncryptedPlaceholder, *big.Int, bool) {
@@ -158,6 +255,8 @@ func normalizePlaceholder(item EncryptedPlaceholder) (EncryptedPlaceholder, *big
 	return item, fee, true
 }
 
+// sortCandidates defines a total order: versions of one ciphertext that tie on
+// fee, sender, and nonce still sort by gas, kind, and the written fee.
 func sortCandidates(candidates []mergeCandidate) {
 	sort.Slice(candidates, func(i, j int) bool {
 		if cmp := candidates[i].fee.Cmp(candidates[j].fee); cmp != 0 {
@@ -170,7 +269,16 @@ func sortCandidates(candidates []mergeCandidate) {
 		if left.Nonce != right.Nonce {
 			return left.Nonce < right.Nonce
 		}
-		return left.Hash < right.Hash
+		if left.Hash != right.Hash {
+			return left.Hash < right.Hash
+		}
+		if left.Gas != right.Gas {
+			return left.Gas < right.Gas
+		}
+		if left.Kind != right.Kind {
+			return left.Kind < right.Kind
+		}
+		return left.EffectiveFeePerGasWei < right.EffectiveFeePerGasWei
 	})
 }
 

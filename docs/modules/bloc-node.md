@@ -286,13 +286,12 @@ proposal is filtered and no replacement proposal is selected.
 
 `NewAgreedSet` recomputes each inclusion-list hash once, sorts lists by hash
 ascending and operator ID ascending, counts all proposed items, and hashes
-canonical JSON over the active slot and sorted full lists. This ordering, not
-ACS map/proposer order, feeds merge and resolves the first-winner rule for
-conflicting duplicate placeholders.
+canonical JSON over the active slot and sorted full lists. `Merge` does not
+depend on this ordering or on the order in which ACS returns the lists.
 
 ### 3. Deterministic merge
 
-`Merge` walks the canonical list order and validates each candidate:
+`Merge` validates each entry of every accepted list:
 
 - ciphertext is nonempty;
 - gas is nonzero;
@@ -302,15 +301,32 @@ conflicting duplicate placeholders.
 - sender is lowercased and empty kind/fee receive defaults.
 
 An exactly repeated placeholder with the same claimed hash, ciphertext, and
-metadata uses the prior-validation fast path. Conflicting duplicates continue
-through validation; the first valid candidate for one normalized ciphertext
-hash wins.
+metadata uses the prior-validation fast path. Copies of one ciphertext with
+different metadata are separate candidates, each tied only to the lists that
+sent that version. Within one list, the first valid entry for a ciphertext
+counts.
 
-Unique candidates sort by fee descending, sender ascending, nonce ascending,
-and ciphertext hash ascending. The scan stops at the effective transaction cap
-(`min(configured cap, BMax)`) and skips, rather than terminates on, a candidate
-that does not fit the remaining gas. The selected order, gas, skipped count,
-and canonical `MergedSetHash` are protocol outputs.
+Candidates sort by fee descending, sender ascending, nonce ascending, and
+ciphertext hash ascending. Versions of one ciphertext that still tie sort by gas,
+kind, and written fee.
+
+**List quota.** With `m` accepted lists, each list may use at most
+`ceil(maxTxs / m)` places, where `maxTxs = min(configured cap, BMax)`, and, when
+a gas limit is set, `ceil(maxGas / m)` gas. The scan visits candidates in order
+and, for each one:
+
+1. skips it if its ciphertext is already selected or it exceeds the remaining
+   total gas;
+2. among the lists that contain this version and can still fit it, charges the
+   list with the fewest used places; ties go to the first list in operator-ID
+   order, rotated to start at position `slot mod m`;
+3. skips it if no such list exists.
+
+The scan stops at `maxTxs`. Unused quota is not lent to other lists, so batch
+size follows demand and a corrupt list cannot inflate a quiet batch beyond its
+quota. `m` counts usable lists only, including empty ones. The selected order,
+gas, skipped count (distinct ciphertexts not selected), and canonical
+`MergedSetHash` are protocol outputs.
 
 ### 4. Canonical decode and deterministic plan
 
@@ -511,7 +527,7 @@ arrays and an empty `BatchID`, marks metrics finalized, and transitions to
 - One active slot owns all mutable protocol state.
 - Accepted list slot/operator metadata must agree with the ACS wrapper.
 - Canonical list hashing and sorting precede merge.
-- Merge order and bounds determine the only ciphertext order passed to BTE.
+- Merge order, list quotas, and bounds determine the only ciphertext order passed to BTE.
 - The provider verifies public/corpus/prefix provenance before proposal
   decoding. Slot remains bound by lists, ACS, envelopes, and node state.
 - `BatchID`, sub-batch memberships, and original positions must match at every
@@ -593,7 +609,10 @@ Current `bloc-node` tests cover:
   binding, peer-key derivation, and libp2p-only enforcement;
 - protobuf round trips for every ACS/share payload and inclusion lists;
 - deterministic merge, bounds, invalid candidates, duplicates, conflicting
-  first winner, and empty selection;
+  copies, and empty selection;
+- list quotas (`inclusion/merge_quota_test.go`): fee flooding with the maximum
+  number of corrupt operators at n=4/7/10, gas hogging, false copies, quiet
+  batches, charging and slot ties, and independence from list order;
 - accepted-list slot/proposer checks and wrong `SlotOutput` slot rejection;
 - mempool encrypted-payload adaptation and malformed payload rejection;
 - strictly increasing completed-slot replacement, stale-envelope metrics,
@@ -603,7 +622,8 @@ Current `bloc-node` tests cover:
   retention bounds, conflicting-duplicate rejection, and successful-result
   finality;
 - one corrupt operator (`byzantine_test.go`): withheld, wrong, and early shares,
-  unusable lists, malformed ciphertexts, and payloads that do not open;
+  unusable lists, malformed ciphertexts, payloads that do not open, and a list
+  that floods the batch with high-fee garbage;
 - deterministic signed Ethereum test transactions;
 - authenticated envelope/share sender validation, complete transport writes,
   fresh/v1, persistent/v2, and lane/v3 protocol separation, hostile frame
@@ -633,9 +653,11 @@ Run `go test ./...` from `bloc-node`.
 - Setup and operator secrets still originate at one trusted generator; this is
   isolation for the prototype deployment, not DKG or hardened key custody.
 - The public CRS still includes inherited insecure diagonal elements.
-- Fees are self-declared. A corrupt operator can list high-fee garbage that takes
-  block space from honest transactions before it is dropped, and dropped items
-  are not refilled.
+- Fees and gas are self-declared. A corrupt operator can still waste its own list
+  quota on garbage, and dropped items are not refilled. Users who flood honest
+  operators' lists are not limited.
+- An entry that claims more gas than one list quota is never selected, and an
+  operator that alone holds many entries can place only its quota per slot.
 - There is no slot deadline. A slot still waits if ACS does not decide or fewer
   than `2f+1` operators send correct shares.
 - Ethereum validation is syntactic only and invalid raw bytes still produce a

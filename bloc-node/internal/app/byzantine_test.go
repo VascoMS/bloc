@@ -333,6 +333,26 @@ func TestSlotDiscardsOnlyAnUndecryptablePayload(t *testing.T) {
 	}
 }
 
+// Operator 3 lists enough garbage with the highest fees to fill the batch. The
+// garbage has valid proofs, so only its share of the batch limits it.
+func TestSlotLimitsAFloodingListToItsShare(t *testing.T) {
+	f := newByzantineFixture(t)
+	garbage := make([]EncryptedPlaceholder, f.node.cfg.BMax)
+	for i := range garbage {
+		garbage[i] = f.item(fmt.Sprintf("garbage-%d", i), i, 9, func(ciphertext *be.Ciphertext) {
+			ciphertext.EncryptedTx[len(ciphertext.EncryptedTx)-1] ^= 1
+		})
+	}
+	f.accept(3, garbage...)
+	f.decide()
+	f.deliver(f.shares(1, f.node.plan))
+	f.deliver(f.shares(2, f.node.plan))
+	result := f.requireResult(honestTexts...)
+	if want := f.node.cfg.BMax / 4; result.Metrics.UndecryptableCiphertexts != want {
+		t.Fatalf("garbage entries = %d, want one share of %d", result.Metrics.UndecryptableCiphertexts, want)
+	}
+}
+
 func TestWireShareRequiresACanonicalProof(t *testing.T) {
 	f := newByzantineFixture(t)
 	f.decide()

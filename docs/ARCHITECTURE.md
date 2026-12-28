@@ -153,7 +153,7 @@ timed slot. The direct evaluator `/tx` path remains development scaffolding.
 | Binary agreement and ACS | `hbbft` BBA/ACS | RBC completion signals and BBA messages | Common subset of proposer IDs and proposal bytes | BVAL and AUX messages | ACS waits for all BBA decisions and every truthy RBC result |
 | Accepted-list decoding | `bloc-node` | Proposer-tagged ACS output | Lists whose slot equals the active slot and operator equals proposer | None | A malformed, mismatched, or oversized (more than `BMax` items) list is dropped and counted; the slot continues |
 | Agreed-set construction | `bloc-node` inclusion package | Accepted lists | Canonically sorted lists and `AgreedSetHash` | None | Pure deterministic transformation |
-| Merge and bounds | `bloc-node` inclusion package | Canonical accepted lists | Ordered unique ciphertext prefix, `MergedSetHash`, gas and count totals | None | Invalid candidates are skipped; malformed selected BTE data is dropped by the next stage |
+| Merge and bounds | `bloc-node` inclusion package | Accepted lists, slot, and limits | Ordered unique ciphertext prefix, `MergedSetHash`, gas and count totals | None | Invalid candidates and those beyond every containing list's quota are skipped; malformed selected BTE data is dropped by the next stage |
 | Ciphertext decode and plan | BTE | Ordered canonical ciphertext bytes | Immutable decoded batch, `BatchID`, `alpha`, and deterministic sub-batches | None | A ciphertext that does not parse or whose validity proof fails is dropped before planning and not refilled; an empty remainder completes successfully |
 | Share generation | BTE plus `bloc-node` | Secret share and one planned sub-batch | `DecryptionShare(operator, BatchID, subBatchID, point, proof)` | Direct share envelopes | Share generation error fails the slot; configured withholding sends nothing |
 | Threshold combine | BTE | Plan and candidate shares | Raw plaintext bytes restored to original positions | None | Requires threshold proven shares per sub-batch and combines each sub-batch once; a transaction that still does not open is discarded as a per-item error |
@@ -174,9 +174,10 @@ Several different hashes exist and are not interchangeable:
 
 ACS output is first ordered by proposer ID by the slot adapter. `bloc-node` then
 recomputes list identities and sorts accepted lists by list hash and operator ID
-before merge. Merge orders valid unique candidates by effective fee descending,
-sender ascending, nonce ascending, and ciphertext hash ascending, then applies
-the configured transaction, gas, and `BMax` bounds. The resulting order is the
+before hashing the agreed set. Merge orders valid candidates by effective fee
+descending, sender ascending, nonce ascending, and ciphertext hash ascending,
+then applies the configured transaction, gas, and `BMax` bounds and an equal
+quota of places and gas per accepted list. The resulting order is the
 only input order used to compute `BatchID` and original positions.
 
 ## Cross-Module Invariants
@@ -226,8 +227,13 @@ only input order used to compute `BatchID` and original positions.
   validity proof is dropped before planning; a payload that does not open under
   the proven key is discarded after combining. Each rule depends only on agreed
   bytes and shared config, so correct nodes drop the same items. Dropped items
-  are not replaced from skipped candidates, so garbage with a high self-declared
-  fee can still take block space from honest transactions.
+  are not replaced from skipped candidates.
+- **Equal quota per accepted list:** self-declared fees and gas cannot let one
+  operator fill the batch. Each accepted list can use at most its equal part of
+  the places and gas, and unused quota is not lent. At most `F` of at least
+  `2F+1` accepted lists are corrupt, so garbage they list stays a minority of a
+  full batch when the ceiling is much larger than `N`. Quotas round up, so the
+  bound is looser for a ceiling close to `N`.
 - **One active slot:** a process replaces slot state only after the previous
   slot completes and the new slot identifier is strictly greater. Old envelopes
   are discarded before active-slot metrics are updated.

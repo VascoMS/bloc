@@ -93,6 +93,7 @@ func toProtoWireShare(share WireShare) *blocv1.WireShare {
 		BatchIdHex: share.BatchIDHex,
 		SubBatchId: uint64(share.SubBatchID),
 		PointHex:   share.PointHex,
+		Proof:      share.Proof,
 	}
 }
 
@@ -105,6 +106,7 @@ func fromProtoWireShare(share *blocv1.WireShare) WireShare {
 		BatchIDHex: share.GetBatchIdHex(),
 		SubBatchID: int(share.GetSubBatchId()),
 		PointHex:   share.GetPointHex(),
+		Proof:      share.GetProof(),
 	}
 }
 

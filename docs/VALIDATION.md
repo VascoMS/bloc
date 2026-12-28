@@ -1035,10 +1035,15 @@ Acceptance requires coverage proving:
   out-of-plan sub-batches, or replacement points;
 - retention stays within `N*BMax` before planning and `N*alpha` afterward;
 - operator identity matches the Kyber public-share index;
-- subset enumeration is deterministic and stops at its cumulative attempt cap;
-  and
-- the `n=10/t=7` case with three invalid candidates recovers in 165 attempts
-  under the default budget.
+- a wrong share, or a proof made for another batch, sub-batch, or operator, never
+  counts toward the threshold, including shares that arrive before the plan;
+- bad lists and ciphertexts are dropped before planning without changing the
+  `BatchID` of the remaining items; and
+- a payload that does not open is discarded alone, with or without its sender's
+  shares.
+
+`bloc-node/internal/app/byzantine_test.go` and
+`bte/btd-impl-main/be/share_proof_test.go` hold these cases.
 
 ## Timing And Statistical Definitions
 
@@ -1048,10 +1053,14 @@ Acceptance requires coverage proving:
 - `acs_output_decode_us`: accepted-proposal decoding inside `merge_plan_us`.
 - `agreed_set_us`: canonical hashing and agreed-set construction.
 - `merge_us`: placeholder validation, deduplication, ordering, and selection.
-- `ciphertext_decode_us`: selected BTE ciphertext deserialization.
+- `ciphertext_decode_us`: selected BTE ciphertext deserialization and, since
+  decision 0040, capsule-proof checking. Earlier sources checked capsule proofs in
+  `share_generation_us` and `combine_us`, so these stages are not comparable
+  across that change.
 - `batch_plan_us`: deterministic sub-batch layout and `BatchID` construction.
-- `share_generation_us`: local share creation and encoding; overlaps collection.
-- `threshold_wait_us`: plan readiness through threshold-share availability.
+- `share_generation_us`: local share and proof creation and encoding; overlaps
+  collection.
+- `threshold_wait_us`: plan readiness through threshold proven-share availability.
 - `combine_us`: threshold availability through bounded BTE combination. It is
   wall-clock time, not aggregate CPU time, and is not divided by configured or
   effective worker count.
@@ -1119,7 +1128,7 @@ evaluator CSV fields. It uses Prometheus base units and bounded labels:
 | `bloc_protocol_envelopes_rejected_total{cluster_id,node_id,direction,reason}` | counter | envelope rejections |
 | `bloc_decryption_shares_accepted_total{cluster_id,node_id}` | counter | admitted shares |
 | `bloc_decryption_shares_rejected_total{cluster_id,node_id,reason}` | counter | rejected shares |
-| `bloc_decryption_share_subset_attempts_total{cluster_id,node_id}` | counter | recovery attempts |
+| `bloc_decryption_share_subset_attempts_total{cluster_id,node_id}` | counter | one per combined sub-batch since decision 0040; earlier, recovery attempts |
 | `bloc_http_requests_total{cluster_id,node_id,method,handler,code}` | counter | normalized HTTP requests |
 | `bloc_http_request_duration_seconds{cluster_id,node_id,method,handler,code}` | histogram | HTTP latency |
 
@@ -1516,8 +1525,8 @@ slot without producing divergent accepted output.
 Experiments demonstrate only exercised behavior. Pending-plaintext secrecy
 relies on the BTE construction and state-transition tests; it is not proven by a
 campaign. General asynchronous Byzantine liveness is not claimed while the
-common coin remains deterministic. Trusted setup and absent public share proofs
-remain explicit prototype limitations.
+common coin remains deterministic. Trusted setup remains an explicit prototype
+limitation.
 
 ### RQ4: Submission And Operational Cost
 

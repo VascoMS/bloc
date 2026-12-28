@@ -63,7 +63,7 @@ func genCampaignIdentity(args []string) error {
 	fs.Uint64Var(&options.Blockspace.DefaultTxGas, "default-tx-gas", 21000, "default gas assigned to raw transactions")
 	fs.IntVar(&options.Limits.MaxProposalBytes, "max-proposal-bytes", defaultMaxProposalBytes, "maximum encoded proposal bytes")
 	fs.IntVar(&options.Limits.MaxEnvelopeBytes, "max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
-	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "maximum threshold subset attempts")
+	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
 	fs.IntVar(&options.Limits.MaxCombineWorkers, "max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
 	fs.IntVar(&options.Limits.MaxDecodeWorkers, "max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
 	if err := fs.Parse(args); err != nil {
@@ -273,59 +273,67 @@ func validateCampaignIdentity(identity campaignIdentity) error {
 	return nil
 }
 
-func verifyCampaignSecrets(identity campaignIdentity, crs []byte, secretDir string) error {
+// verifyCampaignSecrets checks every operator secret against the identity and
+// returns the operators' public verification keys.
+func verifyCampaignSecrets(identity campaignIdentity, crs []byte, secretDir string) ([]string, error) {
 	if err := validateCampaignIdentity(identity); err != nil {
-		return err
+		return nil, err
 	}
 	entries, err := os.ReadDir(secretDir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(entries) != identity.N {
-		return fmt.Errorf("campaign secret directory has %d entries, want %d", len(entries), identity.N)
+		return nil, fmt.Errorf("campaign secret directory has %d entries, want %d", len(entries), identity.N)
 	}
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
 	suite := newSuite()
 	if _, err := be.NewBTDFromPublicCRS(suite, identity.BMax, crs); err != nil {
-		return fmt.Errorf("decode campaign CRS: %w", err)
+		return nil, fmt.Errorf("decode campaign CRS: %w", err)
 	}
 	privateShares := make([]*share.PriShare, 0, identity.N)
+	verificationKeysHex := make([]string, 0, identity.N)
 	for operatorID := 0; operatorID < identity.N; operatorID++ {
 		expectedName := fmt.Sprintf("operator-%d.json", operatorID)
 		path := filepath.Join(secretDir, expectedName)
 		secret, err := readNodeSecrets(path)
 		if err != nil {
-			return fmt.Errorf("read campaign secret %d: %w", operatorID, err)
+			return nil, fmt.Errorf("read campaign secret %d: %w", operatorID, err)
 		}
 		if secret.ClusterID != identity.ClusterID || secret.OperatorID != uint64(operatorID) {
-			return fmt.Errorf("campaign secret %d identity mismatch", operatorID)
+			return nil, fmt.Errorf("campaign secret %d identity mismatch", operatorID)
 		}
 		peerID, err := peerIDFromPrivateKeyHex(secret.P2PPrivateKeyHex)
 		if err != nil {
-			return fmt.Errorf("decode campaign secret %d peer id: %w", operatorID, err)
+			return nil, fmt.Errorf("decode campaign secret %d peer id: %w", operatorID, err)
 		}
 		if peerID != identity.Operators[operatorID].P2PPeerID {
-			return fmt.Errorf("campaign secret %d peer id %q does not match %q", operatorID, peerID, identity.Operators[operatorID].P2PPeerID)
+			return nil, fmt.Errorf("campaign secret %d peer id %q does not match %q", operatorID, peerID, identity.Operators[operatorID].P2PPeerID)
 		}
 		scalar, err := unmarshalScalarHex(suite, secret.BTEShareScalarHex)
 		if err != nil {
-			return fmt.Errorf("decode campaign secret %d share: %w", operatorID, err)
+			return nil, fmt.Errorf("decode campaign secret %d share: %w", operatorID, err)
 		}
+		keyHex, err := verificationKeyHex(suite, scalar)
+		if err != nil {
+			return nil, fmt.Errorf("derive campaign verification key %d: %w", operatorID, err)
+		}
+		verificationKeysHex = append(verificationKeysHex, keyHex)
 		privateShares = append(privateShares, &share.PriShare{I: uint32(operatorID), V: scalar})
 	}
 	master, err := share.RecoverSecret(suite.G1(), privateShares, identity.Threshold, identity.N)
 	if err != nil {
-		return fmt.Errorf("recover campaign public key: %w", err)
+		return nil, fmt.Errorf("recover campaign public key: %w", err)
 	}
 	recoveredPublic := suite.G1().Point().Mul(master, nil)
 	wantPublic, err := unmarshalPointHex(suite, identity.PublicKeyHex)
 	if err != nil {
-		return fmt.Errorf("decode campaign public key: %w", err)
+		return nil, fmt.Errorf("decode campaign public key: %w", err)
 	}
 	if !recoveredPublic.Equal(wantPublic) {
-		return fmt.Errorf("campaign secret shares do not match public key")
+		return nil, fmt.Errorf("campaign secret shares do not match public key")
 	}
-	return nil
+	return verificationKeysHex, nil
 }
 
 func peerIDFromPrivateKeyHex(encoded string) (string, error) {

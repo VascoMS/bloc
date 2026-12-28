@@ -171,7 +171,7 @@ func TestVerifyCampaignSecretsRejectsWrongP2PIdentity(t *testing.T) {
 	}
 	secret.P2PPrivateKeyHex = differentPrivateKey
 	writeCampaignIdentityJSON(t, secretPath, secret, 0600)
-	if err := verifyCampaignSecrets(identity, crs, secretDir); err == nil || !strings.Contains(err.Error(), "peer id") {
+	if _, err := verifyCampaignSecrets(identity, crs, secretDir); err == nil || !strings.Contains(err.Error(), "peer id") {
 		t.Fatalf("wrong peer identity error = %v", err)
 	}
 }
@@ -194,7 +194,7 @@ func TestVerifyCampaignSecretsRejectsWrongShareSet(t *testing.T) {
 	}
 	secret0.BTEShareScalarHex = secret1.BTEShareScalarHex
 	writeCampaignIdentityJSON(t, secret0Path, secret0, 0600)
-	if err := verifyCampaignSecrets(identity, crs, secretDir); err == nil || !strings.Contains(err.Error(), "public key") {
+	if _, err := verifyCampaignSecrets(identity, crs, secretDir); err == nil || !strings.Contains(err.Error(), "public key") {
 		t.Fatalf("wrong share-set error = %v", err)
 	}
 }

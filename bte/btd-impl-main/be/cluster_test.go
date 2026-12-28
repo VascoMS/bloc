@@ -382,32 +382,6 @@ func TestCombineSharesSkipsInvalidExtraShareSubset(t *testing.T) {
 	require.Equal(t, rawTx, results[0].Plaintext)
 }
 
-func TestCombineSharesBoundedStopsAtDeterministicAttemptLimit(t *testing.T) {
-	cluster := newTestCluster(t, 16, 4, 3)
-	rawTx := []byte("bounded recovery")
-	ct, err := cluster.EncryptTx(rawTx, 0)
-	require.NoError(t, err)
-	plan, err := cluster.PlanBatch([]Ciphertext{ct})
-	require.NoError(t, err)
-
-	shares := make([]DecryptionShare, 0, 4)
-	for operatorID := 0; operatorID < 4; operatorID++ {
-		candidate, err := cluster.MakeShare(cluster.Shares[operatorID], plan, 0)
-		require.NoError(t, err)
-		shares = append(shares, candidate)
-	}
-	shares[0].Share.V = cluster.btd.suite.G1().Point().Add(shares[0].Share.V, cluster.btd.suite.G1().Point().Base())
-
-	_, stats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 3})
-	require.ErrorContains(t, err, "attempt limit 3 exhausted")
-	require.Equal(t, []int{3}, stats.AttemptsBySubBatch)
-
-	results, stats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 4})
-	require.NoError(t, err)
-	require.Equal(t, []int{4}, stats.AttemptsBySubBatch)
-	require.Equal(t, rawTx, results[0].Plaintext)
-}
-
 // This fixture fixes memberships and plaintext positions independently of the
 // combiner, and supplies candidates in reverse order to exercise sorting.
 func newParallelCombineFixture(t *testing.T, label string, candidates int, repeatedIndices bool) (*ClusterBTE, BatchPlan, []DecryptionShare, [][]byte) {
@@ -468,20 +442,16 @@ func TestCombineSharesBoundedEquivalentWorkers(t *testing.T) {
 	for _, invalidExtra := range []bool{false, true} {
 		t.Run(fmt.Sprintf("invalid-extra-%t", invalidExtra), func(t *testing.T) {
 			cluster, plan, shares, raw := newParallelCombineFixture(t, "equivalence", 4, false)
-			wantAttempts := []int{1, 1, 1, 1, 1, 1}
 			if invalidExtra {
 				corruptParallelCandidate(cluster, shares, 0)
-				wantAttempts[0] = 4
 			}
-			serial, serialStats, serialErr := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 4, MaxWorkers: 1})
-			parallel, parallelStats, parallelErr := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 4, MaxWorkers: 2})
+			serial, serialStats, serialErr := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxWorkers: 1})
+			parallel, parallelStats, parallelErr := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxWorkers: 2})
 			require.NoError(t, serialErr)
 			require.Equal(t, fmt.Sprint(serialErr), fmt.Sprint(parallelErr))
 			requireParallelPlaintexts(t, serial, raw)
 			requireParallelPlaintexts(t, parallel, raw)
 			require.Equal(t, serial, parallel)
-			require.Equal(t, wantAttempts, serialStats.AttemptsBySubBatch)
-			require.Equal(t, serialStats.AttemptsBySubBatch, parallelStats.AttemptsBySubBatch)
 			require.Equal(t, 1, serialStats.ConfiguredWorkers)
 			require.Equal(t, 1, serialStats.EffectiveWorkers)
 			require.Equal(t, 2, parallelStats.ConfiguredWorkers)
@@ -501,25 +471,15 @@ func TestCombineSharesBoundedLowestFailure(t *testing.T) {
 			cluster, plan, shares, _ := newParallelCombineFixture(t, "failure", 3, false)
 			corruptParallelCandidate(cluster, shares, firstFailure)
 			corruptParallelCandidate(cluster, shares, firstFailure+1)
-			wantAttempts := []int{1, 0, 0, 0, 0, 0}
-			if firstFailure == 1 {
-				wantAttempts[1] = 1
-			}
 			var serialError string
 			for _, workers := range []int{1, 2} {
-				results, stats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 1, MaxWorkers: workers})
+				results, stats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxWorkers: workers})
 				require.Nil(t, results)
-				require.EqualError(t, err, fmt.Sprintf("sub-batch %d: combine attempt limit 1 exhausted", firstFailure))
+				require.EqualError(t, err, fmt.Sprintf("sub-batch %d: 2 valid shares, need 3", firstFailure))
 				if workers == 1 {
 					serialError = err.Error()
 				}
 				require.Equal(t, serialError, err.Error())
-				if workers == 1 {
-					require.Equal(t, wantAttempts, stats.AttemptsBySubBatch)
-				} else {
-					// Work already in flight when the failure appears is charged too.
-					require.Equal(t, wantAttempts[:firstFailure+1], stats.AttemptsBySubBatch[:firstFailure+1])
-				}
 				require.Equal(t, workers, stats.ConfiguredWorkers)
 				require.Equal(t, workers, stats.EffectiveWorkers)
 			}
@@ -534,18 +494,16 @@ func TestCombineSharesBoundedPreflight(t *testing.T) {
 	for _, test := range []struct {
 		name   string
 		shares []DecryptionShare
-		limits []int
 		want   string
 	}{
-		{"missing-late-threshold", shares[:len(shares)-1], nil, "sub-batch 5 has 2 shares, need 3"},
-		{"exhausted-late-budget", shares, []int{1, 1, 1, 1, 1, 0}, "sub-batch 5: combine attempt budget exhausted"},
+		{"missing-late-threshold", shares[:len(shares)-1], "sub-batch 5 has 2 shares, need 3"},
+		{"duplicate", append(shares[:len(shares):len(shares)], shares[0]), "duplicate share from operator 2 for sub-batch 0"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			for _, workers := range []int{1, 2} {
-				results, stats, err := cluster.CombineSharesBounded(plan, test.shares, CombineOptions{MaxAttemptsPerSubBatch: 1, AttemptLimitsBySubBatch: test.limits, MaxWorkers: workers})
+				results, stats, err := cluster.CombineSharesBounded(plan, test.shares, CombineOptions{MaxWorkers: workers})
 				require.Nil(t, results)
 				require.EqualError(t, err, test.want)
-				require.Equal(t, []int{0, 0, 0, 0, 0, 0}, stats.AttemptsBySubBatch)
 				require.Equal(t, workers, stats.ConfiguredWorkers)
 				require.Equal(t, workers, stats.EffectiveWorkers)
 			}
@@ -560,14 +518,12 @@ func TestCombineSharesBoundedParallelStress(t *testing.T) {
 		cluster, plan, shares, raw := newParallelCombineFixture(t, fmt.Sprintf("stress-%d", iteration), 3, true)
 		// Run parallel reconstruction before any serial combine can warm shared
 		// CRS points; adjacent jobs use the same puncture indices.
-		parallel, stats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 1, MaxWorkers: 2})
+		parallel, stats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxWorkers: 2})
 		require.NoError(t, err)
-		serial, serialStats, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxAttemptsPerSubBatch: 1, MaxWorkers: 1})
+		serial, _, err := cluster.CombineSharesBounded(plan, shares, CombineOptions{MaxWorkers: 1})
 		require.NoError(t, err)
 		requireParallelPlaintexts(t, parallel, raw)
 		require.Equal(t, serial, parallel)
-		require.Equal(t, []int{1, 1, 1, 1, 1, 1}, stats.AttemptsBySubBatch)
-		require.Equal(t, serialStats.AttemptsBySubBatch, stats.AttemptsBySubBatch)
 		require.Equal(t, 2, stats.ConfiguredWorkers)
 		require.Equal(t, 2, stats.EffectiveWorkers)
 	}
@@ -582,44 +538,27 @@ func TestCombineSharesBoundedRejectsOperatorIndexMismatch(t *testing.T) {
 	candidate, err := cluster.MakeShare(cluster.Shares[0], plan, 0)
 	require.NoError(t, err)
 	candidate.Share.I = 1
-	_, _, err = cluster.CombineSharesBounded(plan, []DecryptionShare{candidate}, CombineOptions{MaxAttemptsPerSubBatch: 1})
+	_, _, err = cluster.CombineSharesBounded(plan, []DecryptionShare{candidate}, CombineOptions{})
 	require.ErrorContains(t, err, "does not match operator")
 }
 
-func TestCombineSharesBoundedN10ByzantineRecoveryFitsDefaultBudget(t *testing.T) {
+func TestCombineSharesToleratesEveryFaultyOperatorAtN10(t *testing.T) {
 	cluster := newTestCluster(t, 16, 10, 7)
-	rawTx := []byte("n10 bounded recovery")
+	rawTx := []byte("n10 recovery")
 	ct, err := cluster.EncryptTx(rawTx, 0)
 	require.NoError(t, err)
 	plan, err := cluster.PlanBatch([]Ciphertext{ct})
 	require.NoError(t, err)
-
-	shares := make([]DecryptionShare, 0, 10)
-	for operatorID := 0; operatorID < 10; operatorID++ {
-		candidate, err := cluster.MakeShare(cluster.Shares[operatorID], plan, 0)
-		require.NoError(t, err)
-		if operatorID < 3 {
-			candidate.Share.V = cluster.btd.suite.G1().Point().Add(candidate.Share.V, cluster.btd.suite.G1().Point().Base())
-		}
-		shares = append(shares, candidate)
+	shares := allShares(t, cluster, plan, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+	for i := range 3 {
+		shares[i].Share.V = cluster.btd.suite.G1().Point().Add(shares[i].Share.V, cluster.btd.suite.G1().Point().Base())
 	}
-
-	remaining := defaultMaxCombineAttemptsPerSubBatch
-	total := 0
-	for count := 7; count <= 10; count++ {
-		results, stats, combineErr := cluster.CombineSharesBounded(plan, shares[:count], CombineOptions{MaxAttemptsPerSubBatch: remaining})
-		require.Len(t, stats.AttemptsBySubBatch, 1)
-		remaining -= stats.AttemptsBySubBatch[0]
-		total += stats.AttemptsBySubBatch[0]
-		if count < 10 {
-			require.Error(t, combineErr)
-			continue
-		}
-		require.NoError(t, combineErr)
-		require.Equal(t, rawTx, results[0].Plaintext)
-	}
-	require.Equal(t, 165, total)
-	require.Equal(t, defaultMaxCombineAttemptsPerSubBatch-165, remaining)
+	_, err = cluster.CombineShares(plan, shares[:9])
+	require.ErrorContains(t, err, "6 valid shares, need 7")
+	results, err := cluster.CombineShares(plan, shares)
+	require.NoError(t, err)
+	require.NoError(t, results[0].Err)
+	require.Equal(t, rawTx, results[0].Plaintext)
 }
 
 func TestCiphertextSerializationRoundTrip(t *testing.T) {
@@ -790,11 +729,12 @@ func TestCombineSharesRejectsMutatedNonceWithoutPanic(t *testing.T) {
 	}
 	plan.SubBatches[0][0].Ciphertext.EncryptedTx = []byte{1}
 
-	var combineErr error
+	var results []PlaintextResult
 	require.NotPanics(t, func() {
-		_, combineErr = cluster.CombineShares(plan, shares)
+		results, err = cluster.CombineShares(plan, shares)
 	})
-	require.ErrorContains(t, combineErr, "nonce and AEAD tag size")
+	require.NoError(t, err)
+	require.ErrorContains(t, results[0].Err, "nonce and AEAD tag size")
 }
 
 func TestDecodedBatchFreezesCanonicalIdentity(t *testing.T) {

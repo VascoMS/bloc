@@ -48,6 +48,9 @@ func TestMaterializeCampaignConfigPreservesFrozenInputsAcrossTopologies(t *testi
 		t.Fatal("materialization changed frozen limits")
 	}
 	for i := range sameCluster.Nodes {
+		if key := sameCluster.Nodes[i].BTEVerificationKeyHex; key == "" || key != bundle.VerificationKeysHex[i] || key != threeCluster.Nodes[i].BTEVerificationKeyHex {
+			t.Fatalf("operator %d verification key = %q", i, key)
+		}
 		if sameCluster.Nodes[i].P2PPeerID != threeCluster.Nodes[i].P2PPeerID {
 			t.Fatalf("operator %d peer identity changed", i)
 		}
@@ -66,7 +69,7 @@ func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 	limits.MaxCombineWorkers = 2
 	limits.MaxDecodeWorkers = 2
 	bundle := campaignBundle{
-		CRSPath: crsPath,
+		CRSPath: crsPath, VerificationKeysHex: []string{"key-0", "key-1", "key-2", "key-3"},
 		Identity: campaignIdentity{
 			ClusterID: "workers-n4", N: 4, Threshold: 3, BMax: 512, Limits: limits,
 			Operators: []campaignOperatorIdentity{
@@ -128,11 +131,13 @@ func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 		for i := range n7Inventory.Nodes {
 			n7Inventory.Nodes[i].InstanceType = "c8i.xlarge"
 		}
+		bundle.VerificationKeysHex = make([]string, 7)
 		bundle.Identity.N = 7
 		bundle.Identity.Threshold = 5
 		if _, _, _, err := buildMaterializedCampaignConfigs(bundle, n7Inventory, options); err != nil {
 			t.Fatalf("n7 worker %d C8i materialization: %v", workers, err)
 		}
+		bundle.VerificationKeysHex = make([]string, 4)
 		bundle.Identity.N = 4
 		bundle.Identity.Threshold = 3
 		bundle.Identity.Operators = bundle.Identity.Operators[:4]
@@ -156,6 +161,7 @@ func TestCampaignMaterializeWorkersReachPublicAndRemoteConfigs(t *testing.T) {
 	for i := range n10Inventory.Nodes {
 		n10Inventory.Nodes[i].InstanceType = "c8i.2xlarge"
 	}
+	bundle.VerificationKeysHex = make([]string, 10)
 	bundle.Identity.N, bundle.Identity.Threshold = 10, 7
 	for _, workers := range []int{4, 8} {
 		bundle.Identity.Limits.MaxCombineWorkers = workers

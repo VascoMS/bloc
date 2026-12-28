@@ -21,14 +21,13 @@ import (
 )
 
 const (
-	LibraryVersion                       = "bte-tx-v2"
-	defaultSuiteID                       = "BLS12-381-kilic"
-	hybridKeyDomain                      = "bloc-hybrid-key-v2"
-	hybridAADDomain                      = "bloc-hybrid-aad-v2"
-	batchIDDomain                        = "bloc-batch-v2"
-	aeadNonceSize                        = 12
-	aeadTagSize                          = 16
-	defaultMaxCombineAttemptsPerSubBatch = 256
+	LibraryVersion  = "bte-tx-v2"
+	defaultSuiteID  = "BLS12-381-kilic"
+	hybridKeyDomain = "bloc-hybrid-key-v2"
+	hybridAADDomain = "bloc-hybrid-aad-v2"
+	batchIDDomain   = "bloc-batch-v2"
+	aeadNonceSize   = 12
+	aeadTagSize     = 16
 )
 
 type PublicParams struct {
@@ -57,6 +56,7 @@ type DecryptionShare struct {
 	BatchID    [32]byte
 	SubBatchID int
 	Share      *share.PubShare
+	Proof      ShareProof
 }
 
 type BatchItem struct {
@@ -68,13 +68,17 @@ type BatchPlan struct {
 	BatchID    [32]byte
 	Alpha      int
 	SubBatches [][]BatchItem
+	// capsulesVerified records that every capsule proof was already checked, so
+	// share generation and combine do not repeat that work.
+	capsulesVerified bool
 }
 
 // DecodedBatch keeps parsed ciphertexts paired with the immutable identity of
 // the canonical wire bytes they were decoded from.
 type DecodedBatch struct {
-	ciphertexts []Ciphertext
-	batchID     [32]byte
+	ciphertexts      []Ciphertext
+	batchID          [32]byte
+	capsulesVerified bool
 }
 
 type DecodeOptions struct {
@@ -111,23 +115,20 @@ type positionedPlaintextResult struct {
 	result   PlaintextResult
 }
 
-// CombineOptions bounds invalid-share recovery work independently for every
-// planned sub-batch and limits concurrent sub-batch reconstruction. MaxWorkers
-// defaults to one when omitted; negative values are invalid.
+// CombineOptions limits concurrent sub-batch reconstruction. MaxWorkers defaults
+// to one when omitted; negative values are invalid. SharesVerified skips proof
+// checks and must be set only when every share already passed VerifyShare for
+// the same plan.
 type CombineOptions struct {
-	MaxAttemptsPerSubBatch  int
-	AttemptLimitsBySubBatch []int
-	MaxWorkers              int
+	MaxWorkers     int
+	SharesVerified bool
 }
 
-// CombineStats reports every cryptographic subset attempt that ran, by
-// sub-batch. With several workers a failed call can include attempts above the
-// lowest failing sub-batch, because that work was already in flight.
-// Worker counts are normalized before preflight and do not imply jobs ran.
+// CombineStats reports worker counts, which are normalized before preflight and
+// do not imply that jobs ran.
 type CombineStats struct {
-	AttemptsBySubBatch []int
-	ConfiguredWorkers  int
-	EffectiveWorkers   int
+	ConfiguredWorkers int
+	EffectiveWorkers  int
 }
 
 type ClusterBTE struct {
@@ -135,6 +136,8 @@ type ClusterBTE struct {
 	PK     PublicKey
 	Shares []SecretShare
 	btd    *BTD
+
+	verificationKeys []kyber.Point
 }
 
 func NewClusterBTE(btd *BTD, pk kyber.Point, shares []*share.PriShare) *ClusterBTE {
@@ -153,6 +156,8 @@ func NewClusterBTE(btd *BTD, pk kyber.Point, shares []*share.PriShare) *ClusterB
 		PK:     PublicKey{Point: pk},
 		Shares: secretShares,
 		btd:    btd,
+
+		verificationKeys: verificationKeysFromShares(btd.suite.G1(), shares, btd.N, btd.T),
 	}
 }
 
@@ -177,6 +182,8 @@ func NewClusterBTEFromShares(btd *BTD, pk kyber.Point, shares []*share.PriShare,
 	return NewClusterBTE(btd, pk, shares), nil
 }
 
+// NewNode builds one operator's view of a cluster. Verifying or combining shares
+// also needs SetVerificationKeys.
 func NewNode(btd *BTD, pk kyber.Point, sk SecretShare, n, t int) *ClusterBTE {
 	btd.eg.PK = pk
 	btd.T = t
@@ -340,6 +347,60 @@ func (c *ClusterBTE) DecodeBatchBounded(encoded [][]byte, options DecodeOptions)
 	return decoded, stats, nil
 }
 
+// AdmitBatchBounded parses every encoding, checks its capsule proof, and keeps
+// only the valid ciphertexts in their original order. rejected[i] explains why
+// encoded[i] was dropped and is nil when it was admitted. The outcome depends
+// only on the encodings and the public setup, so correct nodes drop the same
+// ones. Callers must not mutate encoded during this call.
+func (c *ClusterBTE) AdmitBatchBounded(encoded [][]byte, options DecodeOptions) (DecodedBatch, []error, DecodeStats, error) {
+	configured, effective, err := effectiveDecodeWorkers(options.MaxWorkers, len(encoded))
+	stats := DecodeStats{ConfiguredWorkers: configured, EffectiveWorkers: effective}
+	if err != nil {
+		return DecodedBatch{}, nil, stats, err
+	}
+	if len(encoded) > c.Params.BMax {
+		return DecodedBatch{}, nil, stats, fmt.Errorf("batch size %d exceeds BMax %d", len(encoded), c.Params.BMax)
+	}
+	type outcome struct {
+		ciphertext Ciphertext
+		err        error
+	}
+	admitted := DecodedBatch{capsulesVerified: true}
+	rejected := make([]error, 0, len(encoded))
+	var kept [][]byte
+	err = runOrderedJobs(effective, len(encoded), func(i int) (outcome, error) {
+		ciphertext, err := c.admitCiphertext(encoded[i])
+		return outcome{ciphertext: ciphertext, err: err}, nil
+	}, func(done outcome) error {
+		if done.err == nil {
+			admitted.ciphertexts = append(admitted.ciphertexts, done.ciphertext)
+			kept = append(kept, encoded[len(rejected)])
+		}
+		rejected = append(rejected, done.err)
+		return nil
+	})
+	if err != nil {
+		return DecodedBatch{}, nil, stats, err
+	}
+	admitted.batchID = computeBatchIDFromEncoded(kept)
+	return admitted, rejected, stats, nil
+}
+
+func (c *ClusterBTE) admitCiphertext(raw []byte) (Ciphertext, error) {
+	ciphertext, err := c.UnmarshalCiphertext(raw)
+	if err != nil {
+		return Ciphertext{}, err
+	}
+	ok, err := c.btd.VerifyCT(ciphertext.Capsule)
+	if err != nil {
+		return Ciphertext{}, err
+	}
+	if !ok {
+		return Ciphertext{}, fmt.Errorf("proof failed for index %d", ciphertext.Capsule.I)
+	}
+	return ciphertext, nil
+}
+
 // PlanDecodedBatch arranges a decoded batch and reuses the immutable identity
 // derived from the canonical encodings accepted by DecodeBatch.
 func (c *ClusterBTE) PlanDecodedBatch(decoded DecodedBatch) (BatchPlan, error) {
@@ -348,9 +409,10 @@ func (c *ClusterBTE) PlanDecodedBatch(decoded DecodedBatch) (BatchPlan, error) {
 		return BatchPlan{}, err
 	}
 	return BatchPlan{
-		BatchID:    decoded.batchID,
-		Alpha:      alpha,
-		SubBatches: subBatches,
+		BatchID:          decoded.batchID,
+		Alpha:            alpha,
+		SubBatches:       subBatches,
+		capsulesVerified: decoded.capsulesVerified,
 	}, nil
 }
 
@@ -464,108 +526,75 @@ func validateSubBatchIndices(subBatches [][]BatchItem) error {
 	return nil
 }
 
+// MakeShare produces one operator's share for a sub-batch together with the
+// proof that it was made with that operator's key.
 func (c *ClusterBTE) MakeShare(sk SecretShare, plan BatchPlan, subBatchID int) (DecryptionShare, error) {
 	if subBatchID < 0 || subBatchID >= len(plan.SubBatches) {
 		return DecryptionShare{}, fmt.Errorf("sub-batch id out of range: %d", subBatchID)
 	}
-	cts := capsulesFromItems(plan.SubBatches[subBatchID])
-	share, err := c.btd.BatchDecWithShare(cts, sk.Share, true)
+	sum, err := c.sumSubBatch(plan, subBatchID, !plan.capsulesVerified)
 	if err != nil {
 		return DecryptionShare{}, err
 	}
-	return DecryptionShare{
+	made := DecryptionShare{
 		OperatorID: sk.OperatorID,
 		BatchID:    plan.BatchID,
 		SubBatchID: subBatchID,
-		Share:      share,
-	}, nil
+		Share:      c.btd.eg.PDecWithShare(sum, sk.Share),
+	}
+	made.Proof, err = c.proveShare(made, sk.Share.V, sum.A)
+	if err != nil {
+		return DecryptionShare{}, err
+	}
+	return made, nil
 }
 
+// CombineShares verifies share proofs and combines with one worker.
 func (c *ClusterBTE) CombineShares(plan BatchPlan, shares []DecryptionShare) ([]PlaintextResult, error) {
-	results, _, err := c.CombineSharesBounded(plan, shares, CombineOptions{
-		MaxAttemptsPerSubBatch: defaultMaxCombineAttemptsPerSubBatch,
-		MaxWorkers:             defaultCombineWorkers,
-	})
+	results, _, err := c.CombineSharesBounded(plan, shares, CombineOptions{MaxWorkers: defaultCombineWorkers})
 	return results, err
 }
 
-// CombineSharesBounded validates candidate ownership and tries deterministic
-// threshold subsets up to the supplied per-sub-batch limit.
+// CombineSharesBounded reconstructs every sub-batch from the first threshold
+// shares, by operator, whose proofs are valid. Proven shares make the key
+// certain, so an item that still fails to decrypt is itself bad: it is reported
+// in its own result and does not affect any other item.
 func (c *ClusterBTE) CombineSharesBounded(plan BatchPlan, shares []DecryptionShare, options CombineOptions) ([]PlaintextResult, CombineStats, error) {
-	stats := CombineStats{AttemptsBySubBatch: make([]int, len(plan.SubBatches))}
 	configured, effective, err := effectiveCombineWorkers(options.MaxWorkers, len(plan.SubBatches))
-	stats.ConfiguredWorkers = configured
-	stats.EffectiveWorkers = effective
+	stats := CombineStats{ConfiguredWorkers: configured, EffectiveWorkers: effective}
 	if err != nil {
 		return nil, stats, err
 	}
-	if options.MaxAttemptsPerSubBatch < 1 {
-		return nil, stats, fmt.Errorf("max attempts per sub-batch must be positive")
-	}
-	if options.AttemptLimitsBySubBatch != nil && len(options.AttemptLimitsBySubBatch) != len(plan.SubBatches) {
-		return nil, stats, fmt.Errorf("attempt limit count %d does not match %d sub-batches", len(options.AttemptLimitsBySubBatch), len(plan.SubBatches))
-	}
-	bySubBatch := make(map[int][]*share.PubShare)
-	seenOperators := make(map[int]map[int]bool)
+	bySubBatch := make([][]DecryptionShare, len(plan.SubBatches))
+	seen := make(map[[2]int]bool, len(shares))
 	for _, d := range shares {
-		if d.BatchID != plan.BatchID {
-			return nil, stats, fmt.Errorf("share batch id mismatch from operator %d", d.OperatorID)
+		if err := c.checkShareIdentity(plan, d); err != nil {
+			return nil, stats, err
 		}
-		if d.SubBatchID < 0 || d.SubBatchID >= len(plan.SubBatches) {
-			return nil, stats, fmt.Errorf("share sub-batch id out of range: %d", d.SubBatchID)
-		}
-		if d.OperatorID < 0 || d.OperatorID >= c.btd.N {
-			return nil, stats, fmt.Errorf("share operator id out of range: %d", d.OperatorID)
-		}
-		if d.Share == nil || d.Share.V == nil {
-			return nil, stats, fmt.Errorf("nil share from operator %d", d.OperatorID)
-		}
-		if int(d.Share.I) != d.OperatorID {
-			return nil, stats, fmt.Errorf("share index %d does not match operator %d", d.Share.I, d.OperatorID)
-		}
-		if seenOperators[d.SubBatchID] == nil {
-			seenOperators[d.SubBatchID] = make(map[int]bool)
-		}
-		if seenOperators[d.SubBatchID][d.OperatorID] {
+		identity := [2]int{d.SubBatchID, d.OperatorID}
+		if seen[identity] {
 			return nil, stats, fmt.Errorf("duplicate share from operator %d for sub-batch %d", d.OperatorID, d.SubBatchID)
 		}
-		seenOperators[d.SubBatchID][d.OperatorID] = true
-		bySubBatch[d.SubBatchID] = append(bySubBatch[d.SubBatchID], d.Share)
+		seen[identity] = true
+		bySubBatch[d.SubBatchID] = append(bySubBatch[d.SubBatchID], d)
 	}
 	// Complete serial preflight for the entire plan before submitting any job.
 	jobs := make([]preparedSubBatch, len(plan.SubBatches))
-	for subBatchID, items := range plan.SubBatches {
-		subShares := bySubBatch[subBatchID]
+	for subBatchID, subShares := range bySubBatch {
 		if len(subShares) < c.btd.T {
 			return nil, stats, fmt.Errorf("sub-batch %d has %d shares, need %d", subBatchID, len(subShares), c.btd.T)
 		}
-		sort.Slice(subShares, func(i, j int) bool { return subShares[i].I < subShares[j].I })
-		attemptLimit := options.MaxAttemptsPerSubBatch
-		if options.AttemptLimitsBySubBatch != nil {
-			attemptLimit = options.AttemptLimitsBySubBatch[subBatchID]
-		}
-		if attemptLimit < 1 {
-			return nil, stats, fmt.Errorf("sub-batch %d: combine attempt budget exhausted", subBatchID)
-		}
-		// Own the slice containers. Their cryptographic contents are immutable
-		// during reconstruction; callers must not mutate the plan or shares.
-		jobs[subBatchID] = preparedSubBatch{
-			id:           subBatchID,
-			items:        append([]BatchItem(nil), items...),
-			shares:       append([]*share.PubShare(nil), subShares...),
-			attemptLimit: attemptLimit,
-		}
+		sort.Slice(subShares, func(i, j int) bool { return subShares[i].OperatorID < subShares[j].OperatorID })
+		jobs[subBatchID] = preparedSubBatch{id: subBatchID, shares: subShares}
 	}
 	outcomes, err := runSubBatchJobs(effective, jobs, func(job preparedSubBatch) subBatchOutcome {
-		results, attempts, err := c.combineSubBatch(job.items, job.shares, job.attemptLimit)
-		return subBatchOutcome{id: job.id, results: results, attempts: attempts, err: err}
+		results, err := c.combineSubBatch(plan, job, options.SharesVerified)
+		return subBatchOutcome{id: job.id, results: results, err: err}
 	})
 	if err != nil {
 		return nil, stats, err
 	}
-	// Outcomes are indexed by sub-batch, independently of completion order.
-	stats.AttemptsBySubBatch, err = commitSubBatchOutcomes(outcomes)
-	if err != nil {
+	if err := lowestSubBatchFailure(outcomes); err != nil {
 		return nil, stats, err
 	}
 	results := make([]PlaintextResult, c.planSize(plan))
@@ -577,48 +606,26 @@ func (c *ClusterBTE) CombineSharesBounded(plan BatchPlan, shares []DecryptionSha
 	return results, stats, nil
 }
 
-func (c *ClusterBTE) combineSubBatch(items []BatchItem, shares []*share.PubShare, maxAttempts int) ([]positionedPlaintextResult, int, error) {
-	var firstErr error
-	var out []positionedPlaintextResult
-	attempts := 0
-	forEachShareCombination(len(shares), c.btd.T, func(indices []int) bool {
-		if attempts >= maxAttempts {
-			return true
+func (c *ClusterBTE) combineSubBatch(plan BatchPlan, job preparedSubBatch, sharesVerified bool) ([]positionedPlaintextResult, error) {
+	proven := make([]*share.PubShare, 0, c.btd.T)
+	for _, candidate := range job.shares {
+		if len(proven) == c.btd.T {
+			break
 		}
-		attempts++
-		candidateShares := make([]*share.PubShare, len(indices))
-		for i, idx := range indices {
-			candidateShares[i] = shares[idx]
+		if !sharesVerified && c.VerifyShare(plan, candidate) != nil {
+			continue
 		}
-		msgs, _, err := c.btd.BatchCombineMessages(capsulesFromItems(items), candidateShares, true)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			return false
-		}
-		candidateResults := plaintextResultsFromMessages(items, msgs)
-		for _, positioned := range candidateResults {
-			if positioned.result.Err != nil {
-				if firstErr == nil {
-					firstErr = positioned.result.Err
-				}
-				return false
-			}
-		}
-		out = candidateResults
-		return true
-	})
-	if out == nil {
-		if attempts >= maxAttempts {
-			return nil, attempts, fmt.Errorf("combine attempt limit %d exhausted", maxAttempts)
-		}
-		if firstErr != nil {
-			return nil, attempts, firstErr
-		}
-		return nil, attempts, fmt.Errorf("no valid threshold share subset")
+		proven = append(proven, candidate.Share)
 	}
-	return out, attempts, nil
+	if len(proven) < c.btd.T {
+		return nil, fmt.Errorf("%d valid shares, need %d", len(proven), c.btd.T)
+	}
+	items := plan.SubBatches[job.id]
+	msgs, _, err := c.btd.BatchCombineMessages(capsulesFromItems(items), proven, !plan.capsulesVerified)
+	if err != nil {
+		return nil, err
+	}
+	return plaintextResultsFromMessages(items, msgs), nil
 }
 
 func plaintextResultsFromMessages(items []BatchItem, msgs []kyber.Point) []positionedPlaintextResult {
@@ -633,32 +640,6 @@ func plaintextResultsFromMessages(items []BatchItem, msgs []kyber.Point) []posit
 		results[i] = positionedPlaintextResult{position: item.OriginalPosition, result: result}
 	}
 	return results
-}
-
-func forEachShareCombination(n, k int, fn func([]int) bool) {
-	if k <= 0 || k > n {
-		return
-	}
-	indices := make([]int, k)
-	for i := range indices {
-		indices[i] = i
-	}
-	for {
-		if fn(append([]int(nil), indices...)) {
-			return
-		}
-		i := k - 1
-		for i >= 0 && indices[i] == i+n-k {
-			i--
-		}
-		if i < 0 {
-			return
-		}
-		indices[i]++
-		for j := i + 1; j < k; j++ {
-			indices[j] = indices[j-1] + 1
-		}
-	}
 }
 
 func (c *ClusterBTE) planSize(plan BatchPlan) int {

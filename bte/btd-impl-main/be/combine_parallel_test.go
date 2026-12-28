@@ -23,19 +23,22 @@ func TestCombineSharesBoundedNormalizesWorkersBeforePreflight(t *testing.T) {
 		effective  int
 		wantError  string
 	}{
-		{"omitted", 0, 6, 1, 1, "max attempts per sub-batch must be positive"},
-		{"two", 2, 6, 2, 2, "max attempts per sub-batch must be positive"},
-		{"cpu-bound", 8, 6, 8, 2, "max attempts per sub-batch must be positive"},
-		{"plan-bound", 8, 1, 8, 1, "max attempts per sub-batch must be positive"},
-		{"empty", 2, 0, 2, 0, "max attempts per sub-batch must be positive"},
+		{"omitted", 0, 6, 1, 1, "sub-batch 0 has 0 shares, need 3"},
+		{"two", 2, 6, 2, 2, "sub-batch 0 has 0 shares, need 3"},
+		{"cpu-bound", 8, 6, 8, 2, "sub-batch 0 has 0 shares, need 3"},
+		{"plan-bound", 8, 1, 8, 1, "sub-batch 0 has 0 shares, need 3"},
+		{"empty", 2, 0, 2, 0, ""},
 		{"negative", -1, 6, 0, 0, "max combine workers must be non-negative"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			plan := BatchPlan{SubBatches: make([][]BatchItem, test.subBatches)}
 			results, stats, err := cluster.CombineSharesBounded(plan, nil, CombineOptions{MaxWorkers: test.workers})
-			require.Nil(t, results)
-			require.EqualError(t, err, test.wantError)
-			require.Equal(t, make([]int, test.subBatches), stats.AttemptsBySubBatch)
+			require.Empty(t, results)
+			if test.wantError == "" {
+				require.NoError(t, err)
+			} else {
+				require.EqualError(t, err, test.wantError)
+			}
 			require.Equal(t, test.configured, stats.ConfiguredWorkers)
 			require.Equal(t, test.effective, stats.EffectiveWorkers)
 		})
@@ -105,7 +108,7 @@ func TestRunSubBatchJobsBoundsConcurrencyAndIndexesOutcomes(t *testing.T) {
 		<-finish[job.id]
 		current.Add(-1)
 		completed <- job.id
-		return subBatchOutcome{id: job.id, attempts: job.id + 1}
+		return subBatchOutcome{id: job.id, results: make([]positionedPlaintextResult, job.id+1)}
 	}
 
 	var (
@@ -159,8 +162,8 @@ func TestRunSubBatchJobsBoundsConcurrencyAndIndexesOutcomes(t *testing.T) {
 		if outcome.id != id {
 			t.Fatalf("outcomes[%d].id = %d, want %d", id, outcome.id, id)
 		}
-		if outcome.attempts != id+1 {
-			t.Fatalf("outcomes[%d].attempts = %d, want %d", id, outcome.attempts, id+1)
+		if len(outcome.results) != id+1 {
+			t.Fatalf("outcomes[%d] has %d results, want %d", id, len(outcome.results), id+1)
 		}
 	}
 }
@@ -196,7 +199,7 @@ func TestRunSubBatchJobsStopsStartingWorkAfterFailure(t *testing.T) {
 	var ran []int
 	outcomes, err := runSubBatchJobs(1, jobs, func(job preparedSubBatch) subBatchOutcome {
 		ran = append(ran, job.id)
-		outcome := subBatchOutcome{attempts: 1}
+		var outcome subBatchOutcome
 		if job.id == 1 {
 			outcome.err = errors.New("bad share")
 		}
@@ -224,12 +227,12 @@ func TestRunSubBatchJobsKeepsLowerInFlightFailure(t *testing.T) {
 		switch job.id {
 		case 0:
 			<-higherFailed
-			return subBatchOutcome{attempts: 1, err: errors.New("lower")}
+			return subBatchOutcome{err: errors.New("lower")}
 		case 1:
 			close(higherFailed)
-			return subBatchOutcome{attempts: 1, err: errors.New("higher")}
+			return subBatchOutcome{err: errors.New("higher")}
 		default:
-			return subBatchOutcome{attempts: 1}
+			return subBatchOutcome{}
 		}
 	})
 	if err != nil {
@@ -243,21 +246,15 @@ func TestRunSubBatchJobsKeepsLowerInFlightFailure(t *testing.T) {
 	}
 }
 
-func TestCommitSubBatchOutcomesChargesSpeculativeAttempts(t *testing.T) {
-	attempts, err := commitSubBatchOutcomes([]subBatchOutcome{
-		{id: 0, attempts: 1},
-		{id: 1, attempts: 4, err: errors.New("bad share")},
-		{id: 2, attempts: 2, err: errors.New("later failure")},
-		{id: 3},
+func TestLowestSubBatchFailure(t *testing.T) {
+	require.NoError(t, lowestSubBatchFailure([]subBatchOutcome{{id: 0}, {id: 1}}))
+	err := lowestSubBatchFailure([]subBatchOutcome{
+		{id: 0},
+		{id: 1, err: errors.New("bad share")},
+		{id: 2, err: errors.New("later failure")},
 	})
-	if !slices.Equal(attempts, []int{1, 4, 2, 0}) {
-		t.Fatalf("attempts = %v, want every started attempt charged", attempts)
-	}
 	var failure *SubBatchError
-	if !errors.As(err, &failure) || failure.SubBatchID != 1 {
-		t.Fatalf("failure = %v, want lowest failing sub-batch 1", err)
-	}
-	if err.Error() != "sub-batch 1: bad share" {
-		t.Fatalf("error text changed: %q", err)
-	}
+	require.ErrorAs(t, err, &failure)
+	require.Equal(t, 1, failure.SubBatchID)
+	require.EqualError(t, err, "sub-batch 1: bad share")
 }

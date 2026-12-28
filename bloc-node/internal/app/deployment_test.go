@@ -323,6 +323,12 @@ func TestBuildEC2ConfigsUsesPrivateAddressesAndCombineWorkers(t *testing.T) {
 	if secrets[2].OperatorID != 2 || secrets[2].ClusterID != cluster.ClusterID || secrets[2].BTEShareScalarHex == "" || secrets[2].P2PPrivateKeyHex == "" {
 		t.Fatalf("unexpected operator secret: %+v", secrets[2])
 	}
+	cluster.CRSBytes = crs
+	for _, secret := range secrets {
+		if _, err := newNode(cluster, secret, secret.OperatorID, FaultConfig{}); err != nil {
+			t.Fatalf("operator %d cannot start from generated config: %v", secret.OperatorID, err)
+		}
+	}
 	node := cluster.Nodes[2]
 	if node.HTTPListenAddr != "0.0.0.0:8000" || node.HTTPAdvertiseURL != "http://10.0.1.12:8000" {
 		t.Fatalf("unexpected HTTP config: %+v", node)

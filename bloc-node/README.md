@@ -74,8 +74,10 @@ All correct operators should report the same `batch_id`, merged-set hash, select
   trusted-dealer BTE share and libp2p private key,
 - blockspace caps and defaults,
 - provider mode, mempool URL, and mempool request timeout,
-- shared resource limits for encoded proposals, libp2p envelopes, and
-  per-sub-batch recovery attempts plus bounded combine workers.
+- each operator's public BTE verification key, used to check share proofs (configs
+  generated before these existed must be regenerated),
+- shared resource limits for encoded proposals and libp2p envelopes plus bounded
+  combine workers.
 
 The clean v2 config boundary rejects legacy files that combine the CRS seed,
 all BTE shares, and all libp2p private keys. The public CRS does not contain the
@@ -106,7 +108,7 @@ counts, protocol rounds, libp2p connection congestion, and TCP loss
 head-of-line blocking are unchanged.
 
 The v2 defaults are 8 MiB per encoded proposal, 16 MiB per inbound/outbound
-envelope, and 256 cumulative recovery attempts per sub-batch. Share candidates
+envelope. Share candidates
 are restricted to authenticated configured operators, one batch identity, and
 one point per sub-batch; planning prunes the pre-plan `N*BMax` bound to
 `N*alpha`. `limits.max_share_workers` (`--max-share-workers` on `gen-config` and
@@ -222,6 +224,7 @@ Useful fault-injection examples:
 ```sh
 go run ./cmd/bloc-node eval-local --fault 3:omit-proposal
 go run ./cmd/bloc-node eval-local --fault 3:withhold-share
+go run ./cmd/bloc-node eval-local --fault 3:corrupt-share
 ```
 
 The harness writes `summary.json`, `summary.csv`, per-run configs, per-node logs, and per-node result artifacts under the chosen `results/` directory.

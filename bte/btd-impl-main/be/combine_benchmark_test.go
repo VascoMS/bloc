@@ -126,14 +126,6 @@ func (fixture combineBenchmarkFixture) validate(b *testing.B, workers int, resul
 	if stats.ConfiguredWorkers != configured || stats.EffectiveWorkers != effective {
 		b.Fatalf("worker stats = configured %d effective %d, want %d and %d", stats.ConfiguredWorkers, stats.EffectiveWorkers, configured, effective)
 	}
-	if len(stats.AttemptsBySubBatch) != len(fixture.plan.SubBatches) {
-		b.Fatalf("attempt vector length = %d, want %d", len(stats.AttemptsBySubBatch), len(fixture.plan.SubBatches))
-	}
-	for subBatchID, attempts := range stats.AttemptsBySubBatch {
-		if attempts != 1 {
-			b.Fatalf("sub-batch %d attempts = %d, want 1", subBatchID, attempts)
-		}
-	}
 	if len(results) != len(fixture.raw) {
 		b.Fatalf("result count = %d, want %d", len(results), len(fixture.raw))
 	}
@@ -159,7 +151,7 @@ func BenchmarkCombineSharesBoundedB512(b *testing.B) {
 						results, stats, err := fixture.cluster.CombineSharesBounded(
 							fixture.plan,
 							fixture.shares,
-							CombineOptions{MaxAttemptsPerSubBatch: 256, MaxWorkers: workerCount},
+							CombineOptions{MaxWorkers: workerCount},
 						)
 						b.StopTimer()
 						fixture.validate(b, workerCount, results, stats, err)

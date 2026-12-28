@@ -22,6 +22,8 @@ message WireShare {
   string batch_id_hex = 2;
   uint64 sub_batch_id = 3;
   string point_hex = 4;
+  // Chaum-Pedersen proof that point_hex was made with this operator's key.
+  bytes proof = 5;
 }
 
 message SlotMessage {

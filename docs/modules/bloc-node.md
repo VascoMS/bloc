@@ -317,14 +317,16 @@ and canonical `MergedSetHash` are protocol outputs.
 The node passes selected canonical ciphertext bytes to:
 
 ```text
-DecodeBatchBounded(encoded, DecodeOptions{MaxWorkers: limits.max_decode_workers})
+AdmitBatchBounded(encoded, DecodeOptions{MaxWorkers: limits.max_decode_workers})
 ```
 
 Any selected structural, version, index, AEAD-shape, curve, or trailing
-byte error records `decode` failure for the whole slot. Omission defaults to one
-worker; an explicit count must be `1..64`. Parallel parsing still commits in
-canonical order and reports the lowest failing index, so it does not change the
-serial `BatchID` or failure contract. A zero-length selected batch completes
+byte error, or a wrong capsule validity proof, drops that ciphertext. The merged
+set is rebuilt without the dropped items, so hashes, gas, and results stay
+aligned, and skipped candidates are not pulled in to refill it. Omission defaults
+to one worker; an explicit count must be `1..64`. Parallel parsing still commits
+in canonical order, so it does not change `BatchID` or what is dropped. A
+zero-length remaining batch completes
 successfully through the explicit empty-result path without a `BatchPlan` or
 decryption shares.
 
@@ -341,12 +343,12 @@ After committing the plan and measurement boundaries, the node calls
 `limits.max_share_workers` goroutines generate shares, while the ACS-output
 handler adds each one locally and then sends it to every other operator in
 sub-batch order. Any generation, retention, or encoding error fails the slot
-with reason `share`. `corrupt-share` mutates only the transmitted point, not the local
-copy.
+with reason `share`. `corrupt-share` sends a well-formed point with the wrong
+value, so receivers reject it by its proof; the local copy stays correct.
 
 `shareGenerationDone` is set only after the sub-batch loop completes. Combine
-cannot start earlier even if remote threshold candidates arrive during local
-proof verification/share generation.
+cannot start earlier even if remote threshold shares arrive during local
+share generation.
 
 `limits.max_share_workers` is optional. Omission means one worker and is not
 written to generated documents, so frozen campaign inputs are unchanged. An
@@ -358,8 +360,8 @@ use one share worker.
 ### Inbound shares
 
 Before decoding a curve point, `addWireShare` requires a configured operator,
-canonical 32-byte batch-ID hex, the exact encoded `G1` length, and a sub-batch
-ID in `[0,BMax)`. Authenticated envelope validation independently binds the
+canonical 32-byte batch-ID hex, the exact encoded `G1` length, a 64-byte proof,
+and a sub-batch ID in `[0,BMax)`. Authenticated envelope validation independently binds the
 share operator to `Envelope.From` and the configured libp2p peer. `addShare`
 then requires the Kyber public-share index to equal that operator ID.
 
@@ -368,7 +370,14 @@ one immutable candidate per sub-batch, bounding storage by `N*BMax`. After the
 local plan exists, other batch identities and sub-batches outside the exact
 plan range are pruned, reducing the bound to `N*alpha`. Byte-identical repeats
 are idempotent; conflicting replacements are rejected and the first candidate
-is retained. Accepted and fixed-category rejected counters never include
+is retained.
+
+Once the plan is known, each retained share's proof is checked outside the slot
+lock, until its sub-batch has threshold proven shares. Shares that arrived before
+the plan are checked right after the node sends its own shares, by at most
+`limits.max_share_workers` goroutines. A share with a wrong proof is counted as
+rejected with reason `proof` and stays retained as invalid, so the operator
+cannot send another for the same sub-batch. Accepted and fixed-category rejected counters never include
 attacker-controlled metric labels.
 
 ### Combine single-flight
@@ -377,29 +386,31 @@ attacker-controlled metric labels.
 
 - a plan exists;
 - local share generation is finished;
-- no result or combine attempt exists; and
-- distinct configured operator IDs reach threshold in every sub-batch; and
-- every sub-batch still has recovery-attempt budget.
+- no result, failure, or combine attempt exists; and
+- distinct configured operators have proven shares reaching threshold in every
+  sub-batch.
 
-It snapshots the plan, materialization prefix, canonical candidate set, share
-version, and remaining per-sub-batch budgets. The BTE library sorts by operator
-ID and searches deterministic threshold subsets serially within each sub-batch,
+It snapshots the plan, materialization prefix, and proven shares. The BTE library
+combines each sub-batch once from the first threshold shares by operator ID,
 while a bounded worker pool may process independent sub-batches concurrently.
 Worker completion order does not change original-position output or the lowest
-reported failing sub-batch. After a failure no higher sub-batch starts. Every
-attempt that ran, including work already in flight, is charged to slot state, so a new share can trigger one retry but cannot
-reset work already consumed. A sub-batch that exhausts its configured budget
-permanently fails closed for that slot.
+reported failing sub-batch.
 
-A failed combine becomes a terminal slot failure with reason `combine` when no
-later share can help: a sub-batch budget is spent, or the failing sub-batch
-already had a candidate from every configured operator. The second case covers a
-ciphertext whose proof is valid but whose AEAD payload cannot be opened. While
-an operator's share is still missing, that case looks the same as one bad share,
-so the slot stays open and only the evaluator deadline ends it. The slot fails
-as a whole; the bad ciphertext is not dropped. Candidates are still not publicly
-verifiable; the bounded search is the prototype fallback rather than proof of
-production-grade share validity.
+A ciphertext whose proof is valid but whose payload does not open is discarded:
+its position holds an `ERROR:` entry and `undecryptable_ciphertexts` counts it.
+This is safe because the shares are proven, so the key is right and every correct
+node discards the same item. An error from the combine itself is terminal with
+reason `combine`.
+
+Every operator's public verification key is in `cluster.json` as
+`nodes[].bte_verification_key_hex`. A node refuses to start if a key is missing,
+if the keys are not one sharing of the cluster public key, or if its own secret
+does not match its key. `gen-config` and `gen-ec2-config` write the keys;
+`materialize-campaign-config` derives them from the verified bundle secrets.
+Older configs must be regenerated, and all nodes must be upgraded together
+because shares without a proof are rejected. `max_combine_attempts_per_sub_batch`
+is still accepted but has no effect, and `share_subset_attempts` is one per
+sub-batch.
 
 `limits.max_combine_workers` is omitted-to-one compatible. New configuration
 must reject an explicit zero, negative value, or value above the repository
@@ -418,8 +429,8 @@ If Ethereum parsing fails, the current code replaces that entry's displayed
 plaintext with an `ERROR:invalid ethereum transaction` string but still
 publishes a completed slot result. It does not retain a placeholder, refill the
 batch, fail the slot, or ask an execution client to validate stateful semantics.
-This is a protocol-completeness limitation, distinct from fail-closed selected
-ciphertext decoding.
+This is a protocol-completeness limitation, distinct from dropping malformed
+ciphertexts before planning.
 
 The final `MaterializedTransactionSet` records slot, agreed/merged identities,
 selected gas, encrypted hashes, plaintext hashes/hex, and parsed Ethereum
@@ -474,9 +485,10 @@ stack.
 
 ## Fail-Closed And Empty-Slot Behavior
 
-Failures during proposal construction, ACS input, accepted-list decoding,
-selected ciphertext decoding/planning, or share generation call
-`markSlotFailed`. The first call atomically fixes phase `failed` and stores
+Failures during proposal construction, ACS input, planning, share generation,
+or combine call `markSlotFailed`. Bad data from another operator does not: bad
+lists and ciphertexts are dropped (`rejected_lists`, `rejected_ciphertexts`), and
+payloads that do not open are discarded (`undecryptable_ciphertexts`). The first call atomically fixes phase `failed` and stores
 `SlotFailure{slot, reason, failed_at_unix_nano}`; later calls and late success
 paths cannot replace that outcome. Reasons are normalized to the bounded
 `proposal`, `acs`, `decode`, `planning`, `share`, `combine`, or `unknown`
@@ -511,11 +523,10 @@ arrays and an empty `BatchID`, marks metrics finalized, and transitions to
   the bound becomes one candidate per operator for each of `alpha` sub-batches.
 - Identical share retransmissions are idempotent. A conflicting second point
   for the same operator/sub-batch is rejected without replacing the first.
-- Subset recovery is deterministic and consumes a cumulative configured budget
-  per sub-batch across retries; exhaustion prevents further combine work.
-- Combine worker concurrency is bounded, while subset enumeration within one
-  sub-batch remains serial; parallel completion preserves the lowest reported
-  failure, and all attempts that ran consume budget.
+- Only proven shares count toward the threshold, so each sub-batch is combined
+  once per slot.
+- Combine worker concurrency is bounded; parallel completion preserves the lowest
+  reported failure.
 - Results preserve selected order even though cryptography executes by
   sub-batch.
 - Old-slot envelopes are discarded before metrics and state mutation.
@@ -588,9 +599,11 @@ Current `bloc-node` tests cover:
 - strictly increasing completed-slot replacement, stale-envelope metrics,
   in-flight-send drain, and serialized ACS stepping;
 - slot-status ACS diagnostics;
-- share filtering, combine threshold admission, single-flight, retry on new
-  shares, per-operator retention bounds, conflicting-duplicate rejection,
-  cumulative subset-attempt budgets, and successful-result finality;
+- share filtering, combine threshold admission, single-flight, per-operator
+  retention bounds, conflicting-duplicate rejection, and successful-result
+  finality;
+- one corrupt operator (`byzantine_test.go`): withheld, wrong, and early shares,
+  unusable lists, malformed ciphertexts, and payloads that do not open;
 - deterministic signed Ethereum test transactions;
 - authenticated envelope/share sender validation, complete transport writes,
   fresh/v1, persistent/v2, and lane/v3 protocol separation, hostile frame
@@ -603,7 +616,7 @@ Current `bloc-node` tests cover:
 - evaluator scheduling, consistency, metrics boundaries, and artifact policy.
 
 The suite tests sender binding, exact/oversized envelope reads, outbound size
-rejection, proposal bounds, share retention/pruning, and bounded n=10 recovery.
+rejection, proposal bounds, and share retention/pruning.
 It also covers pending/success/failure/wrong-slot result reads, repeated failure
 reads, failed-slot replacement, late-success rejection, evaluator 422 handling,
 failure/success-before-start ordering, synchronous start failure routing,
@@ -620,13 +633,15 @@ Run `go test ./...` from `bloc-node`.
 - Setup and operator secrets still originate at one trusted generator; this is
   isolation for the prototype deployment, not DKG or hardened key custody.
 - The public CRS still includes inherited insecure diagonal elements.
-- Envelope/proposal bytes, retained share candidates, and recovery attempts are
-  bounded by shared v2 configuration. Public share correctness proofs are still
-  unavailable, so bounded subset recovery remains a prototype fallback.
+- Fees are self-declared. A corrupt operator can list high-fee garbage that takes
+  block space from honest transactions before it is dropped, and dropped items
+  are not refilled.
+- There is no slot deadline. A slot still waits if ACS does not decide or fewer
+  than `2f+1` operators send correct shares.
 - Ethereum validation is syntactic only and invalid raw bytes still produce a
   completed result with per-item errors.
 - There is no execution payload, Builder API, DVT signing, slashing,
-  execution-state validation, public share proof, DKG, or secure key store.
+  execution-state validation, DKG, or secure key store.
 - The `omit-proposal` fault proposes a valid empty list; it does not simulate a
   network-silent proposer.
 - Confirmed review findings and priorities are in

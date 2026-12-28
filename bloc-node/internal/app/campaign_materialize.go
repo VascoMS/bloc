@@ -57,6 +57,9 @@ func buildMaterializedCampaignConfigs(bundle campaignBundle, inventory ec2Invent
 	if len(nodes) != bundle.Identity.N {
 		return ConfigFile{}, nil, remoteEvalConfig{}, fmt.Errorf("campaign inventory node count %d does not match bundle n=%d", len(nodes), bundle.Identity.N)
 	}
+	if len(bundle.VerificationKeysHex) != bundle.Identity.N {
+		return ConfigFile{}, nil, remoteEvalConfig{}, fmt.Errorf("campaign bundle has %d verification keys, want %d", len(bundle.VerificationKeysHex), bundle.Identity.N)
+	}
 	seen := map[int]bool{}
 	for index, node := range nodes {
 		if seen[node.ID] {
@@ -132,6 +135,7 @@ func buildMaterializedCampaignConfigs(bundle campaignBundle, inventory ec2Invent
 			HTTPListenAddr: fmt.Sprintf("0.0.0.0:%d", options.HTTPPort), HTTPAdvertiseURL: httpURL,
 			P2PAddr: p2pAddress, P2PListenAddr: fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", options.P2PPort),
 			P2PAdvertiseAddr: p2pAddress, P2PPeerID: bundle.Identity.Operators[host.ID].P2PPeerID,
+			BTEVerificationKeyHex: bundle.VerificationKeysHex[host.ID],
 		})
 		remote.Nodes = append(remote.Nodes, remoteEvalNode{
 			ID: host.ID, URL: httpURL, Label: firstNonEmpty(host.Label, fmt.Sprintf("operator-%d", host.ID)),

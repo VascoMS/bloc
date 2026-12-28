@@ -101,6 +101,22 @@ func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax
 	return merged
 }
 
+// Keep returns the set without the items for which keep reports false. Dropped
+// items count as skipped and are not replaced by lower-ranked candidates.
+func (m MergedEncryptedSet) Keep(keep func(index int) bool) MergedEncryptedSet {
+	kept := MergedEncryptedSet{Slot: m.Slot, Items: make([]EncryptedPlaceholder, 0, len(m.Items)), SkippedItems: m.SkippedItems}
+	for i, item := range m.Items {
+		if !keep(i) {
+			kept.SkippedItems++
+			continue
+		}
+		kept.Items = append(kept.Items, item)
+		kept.SelectedGas += item.Gas
+	}
+	kept.Hash = hashMergedSet(kept)
+	return kept
+}
+
 // EncryptedHashes extracts ciphertext identities for the materialized artifact.
 func EncryptedHashes(items []EncryptedPlaceholder) []string {
 	out := make([]string, len(items))

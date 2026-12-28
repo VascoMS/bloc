@@ -175,7 +175,7 @@ The cumulative issue #23--#26 communication diagnosis is retained in
 [ACS_COMMUNICATION_LATENCY_FINDINGS_2026-09.md](archive/ACS_COMMUNICATION_LATENCY_FINDINGS_2026-09.md).
 
 This remains a research prototype. It does not provide production DKG or key
-custody, public decryption-share verification, a cryptographic common coin,
+custody, a cryptographic common coin,
 execution-client validation, Builder API compatibility, proposer signing,
 slashing protection, or PBS prefix enforcement.
 
@@ -852,8 +852,9 @@ release-candidate configuration contract are defined in
   claims will be restricted to the exercised schedules and fault model.
 - The CRS retains inherited insecure diagonal elements and a trusted generator
   creates all shares; secure setup and DKG are future work.
-- Shares have no public correctness proof. Admission and subset recovery remain
-  bounded, and invalid shares are detected through reconstruction failure.
+- The accepted issue #39 evidence predates share proofs. On the local branch one
+  corrupt operator can no longer stall decryption, but self-declared fees still
+  let it take block space with garbage, and there is no slot deadline.
 - The current prototype assigns BTE puncture indexes from local/corpus
   position. This coordinated model is retained for the thesis metrics;
   paper-aligned independent index sampling and collision-distribution evidence
@@ -864,12 +865,13 @@ release-candidate configuration contract are defined in
 ## Immediate Next Actions
 
 1. Review and integrate the local branch
-   `codex/combine-failure-and-parallel-shares` (decision 0039). `main` now
+   `codex/combine-failure-and-parallel-shares` (decisions 0039 and 0040). `main` now
    contains the issue #39 implementation through `14af232`. The branch changes
    runtime behavior after frozen source `b718bed`, so the accepted 12-cell gate
    remains the baseline before this change. A new campaign needs a new frozen
    source and its own 30-attempt gate, plus campaign-contract support for
-   `max_share_workers`.
+   `max_share_workers`. Cluster configs must be regenerated to include
+   verification keys.
 2. Hold issue #39's six 1,000-observation phases until the user resumes them.
    The 12 n4/n7/n10 × B8/32/128/512 30-attempt gates have passed. When
    resumed, use `c8i.2xlarge` 8/8 from frozen source `b718bed`, unique new
@@ -957,6 +959,6 @@ release-candidate configuration contract are defined in
 - Planned after M5: `M6. Fault And Adversarial Robustness Evidence`
 - Planned after M6: `M7. Cost Analysis And Thesis Evidence Synthesis`
 - Deferred: Builder API boundary, SSV/DVT signing integration, secure CRS/DKG,
-  public share proofs, cryptographic common coin, and PBS prefix enforcement.
+  cryptographic common coin, and PBS prefix enforcement.
 
 See [ROADMAP.md](ROADMAP.md) for milestone objectives and done criteria.

@@ -20,9 +20,9 @@ and [docs/VALIDATION.md](../../docs/VALIDATION.md).
 - `DecodeBatchBounded` is the bounded concurrent decode API. `DecodeBatch`
   remains the serial-compatible wrapper; a decode worker count of one preserves
   its order and first-error behavior.
-- Cluster combination validates operator/share indices and uses deterministic
-  bounded subset recovery. `bloc-node` supplies the shared per-sub-batch budget
-  and records every cryptographic attempt.
+- Every decryption share carries a 64-byte proof that it was made with its
+  operator's key. Cluster combination uses any threshold of proven shares and
+  reports a payload that does not open as a per-item error.
 - Active cluster callers load a versioned public CRS artifact rather than a
   shared setup seed. The artifact still contains inherited diagonal elements
   marked insecure for a real setup, so this is only partial hardening and not a

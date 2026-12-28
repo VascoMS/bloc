@@ -61,6 +61,11 @@ func unmarshalScalarHex(suite curves.Suite, h string) (kyber.Scalar, error) {
 	return s, nil
 }
 
+// verificationKeyHex returns the public key of one BTE secret share.
+func verificationKeyHex(suite curves.Suite, secret kyber.Scalar) (string, error) {
+	return marshalPointHex(suite.G1().Point().Mul(secret, nil))
+}
+
 // hashHex returns a lowercase SHA-256 hex digest.
 func hashHex(data []byte) string {
 	h := sha256.Sum256(data)

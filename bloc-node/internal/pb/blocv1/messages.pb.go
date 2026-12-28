@@ -157,6 +157,7 @@ type WireShare struct {
 	BatchIdHex    string                 `protobuf:"bytes,2,opt,name=batch_id_hex,json=batchIdHex,proto3" json:"batch_id_hex,omitempty"`
 	SubBatchId    uint64                 `protobuf:"varint,3,opt,name=sub_batch_id,json=subBatchId,proto3" json:"sub_batch_id,omitempty"`
 	PointHex      string                 `protobuf:"bytes,4,opt,name=point_hex,json=pointHex,proto3" json:"point_hex,omitempty"`
+	Proof         []byte                 `protobuf:"bytes,5,opt,name=proof,proto3" json:"proof,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -217,6 +218,13 @@ func (x *WireShare) GetPointHex() string {
 		return x.PointHex
 	}
 	return ""
+}
+
+func (x *WireShare) GetProof() []byte {
+	if x != nil {
+		return x.Proof
+	}
+	return nil
 }
 
 type SlotMessage struct {
@@ -960,7 +968,7 @@ const file_proto_bloc_v1_messages_proto_rawDesc = "" +
 	"\x03acs\x18\n" +
 	" \x01(\v2\x14.bloc.v1.SlotMessageH\x00R\x03acs\x12*\n" +
 	"\x05share\x18\v \x01(\v2\x12.bloc.v1.WireShareH\x00R\x05shareB\t\n" +
-	"\apayload\"\x8d\x01\n" +
+	"\apayload\"\xa3\x01\n" +
 	"\tWireShare\x12\x1f\n" +
 	"\voperator_id\x18\x01 \x01(\x04R\n" +
 	"operatorId\x12 \n" +
@@ -968,7 +976,8 @@ const file_proto_bloc_v1_messages_proto_rawDesc = "" +
 	"batchIdHex\x12 \n" +
 	"\fsub_batch_id\x18\x03 \x01(\x04R\n" +
 	"subBatchId\x12\x1b\n" +
-	"\tpoint_hex\x18\x04 \x01(\tR\bpointHex\"P\n" +
+	"\tpoint_hex\x18\x04 \x01(\tR\bpointHex\x12\x14\n" +
+	"\x05proof\x18\x05 \x01(\fR\x05proof\"P\n" +
 	"\vSlotMessage\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\x04R\x04slot\x12-\n" +
 	"\apayload\x18\x02 \x01(\v2\x13.bloc.v1.ACSMessageR\apayload\"\xae\x01\n" +

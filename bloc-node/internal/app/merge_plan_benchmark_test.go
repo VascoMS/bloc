@@ -42,9 +42,9 @@ func BenchmarkMergePlanAttribution(b *testing.B) {
 				b.Run(name+"/pipeline", func(b *testing.B) {
 					b.ReportAllocs()
 					for range b.N {
-						lists, err := decodeAcceptedLists(1, fixture.batches)
-						if err != nil {
-							b.Fatal(err)
+						lists, rejected := decodeAcceptedLists(1, fixture.batches, 128)
+						if len(rejected) != 0 {
+							b.Fatal(rejected)
 						}
 						agreed := inclusion.NewAgreedSet(1, lists)
 						merged := inclusion.Merge(1, lists, BlockspaceConfig{}, 128)
@@ -68,9 +68,9 @@ func BenchmarkMergePlanAttribution(b *testing.B) {
 				b.Run(name+"/proposal-decode", func(b *testing.B) {
 					b.ReportAllocs()
 					for range b.N {
-						lists, err := decodeAcceptedLists(1, fixture.batches)
-						if err != nil {
-							b.Fatal(err)
+						lists, rejected := decodeAcceptedLists(1, fixture.batches, 128)
+						if len(rejected) != 0 {
+							b.Fatal(rejected)
 						}
 						benchmarkListsSink = lists
 					}
@@ -162,9 +162,9 @@ func newMergePlanBenchmarkFixture(tb testing.TB, nodes, batch int, overlap bool)
 		}
 		batches = append(batches, hbbft.AcceptedBatch{ProposerID: uint64(nodeID), Batch: encoded})
 	}
-	lists, err := decodeAcceptedLists(1, batches)
-	if err != nil {
-		tb.Fatal(err)
+	lists, rejected := decodeAcceptedLists(1, batches, 128)
+	if len(rejected) != 0 {
+		tb.Fatal(rejected)
 	}
 	merged := inclusion.Merge(1, lists, BlockspaceConfig{}, 128)
 	encodedCiphertexts := encodedBenchmarkCiphertexts(merged.Items)

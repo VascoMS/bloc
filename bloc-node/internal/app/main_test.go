@@ -98,6 +98,7 @@ func TestProtoEnvelopeCodecRoundTrip(t *testing.T) {
 		BatchIDHex: "abcd",
 		SubBatchID: 3,
 		PointHex:   "ef01",
+		Proof:      []byte{7, 8},
 	}}
 
 	data, err := codec.Encode(in)
@@ -111,7 +112,7 @@ func TestProtoEnvelopeCodecRoundTrip(t *testing.T) {
 	if out.From != in.From || out.To != in.To || out.Direct != in.Direct || out.Kind != in.Kind || out.Slot != in.Slot {
 		t.Fatalf("decoded envelope header mismatch: %+v", out)
 	}
-	if out.Share == nil || out.Share.OperatorID != in.Share.OperatorID || out.Share.BatchIDHex != in.Share.BatchIDHex || out.Share.SubBatchID != in.Share.SubBatchID || out.Share.PointHex != in.Share.PointHex {
+	if out.Share == nil || out.Share.OperatorID != in.Share.OperatorID || out.Share.BatchIDHex != in.Share.BatchIDHex || out.Share.SubBatchID != in.Share.SubBatchID || out.Share.PointHex != in.Share.PointHex || !bytes.Equal(out.Share.Proof, in.Share.Proof) {
 		t.Fatalf("decoded share mismatch: %+v", out.Share)
 	}
 }
@@ -293,9 +294,9 @@ func TestDecodeAcceptedListsHashesOnlyDuringCanonicalization(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lists, err := decodeAcceptedLists(3, []hbbft.AcceptedBatch{{ProposerID: 2, Batch: encoded}})
-	if err != nil {
-		t.Fatal(err)
+	lists, rejected := decodeAcceptedLists(3, []hbbft.AcceptedBatch{{ProposerID: 2, Batch: encoded}}, 8)
+	if len(rejected) != 0 {
+		t.Fatal(rejected)
 	}
 	if lists[0].Hash != "" {
 		t.Fatalf("decoded list was hashed before agreed-set construction: %s", lists[0].Hash)
@@ -333,9 +334,9 @@ func TestDecodeAcceptedListsRejectsWrongSlotAndOperator(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			_, err = decodeAcceptedLists(3, []hbbft.AcceptedBatch{{ProposerID: test.proposerID, Batch: encoded}})
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("decode error = %v, want substring %q", err, test.want)
+			_, rejected := decodeAcceptedLists(3, []hbbft.AcceptedBatch{{ProposerID: test.proposerID, Batch: encoded}}, 8)
+			if len(rejected) != 1 || !strings.Contains(rejected[0].Error(), test.want) {
+				t.Fatalf("rejections = %v, want one containing %q", rejected, test.want)
 			}
 		})
 	}

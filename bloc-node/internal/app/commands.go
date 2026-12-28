@@ -29,7 +29,7 @@ func genConfig(args []string) error {
 	defaultTxGas := fs.Uint64("default-tx-gas", 21000, "default gas assigned to raw/synthetic submissions")
 	maxProposalBytes := fs.Int("max-proposal-bytes", defaultMaxProposalBytes, "maximum encoded inclusion-list proposal bytes")
 	maxEnvelopeBytes := fs.Int("max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
-	maxCombineAttempts := fs.Int("max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "cumulative threshold-subset attempts per sub-batch")
+	maxCombineAttempts := fs.Int("max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
 	maxCombineWorkers := fs.Int("max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
 	maxDecodeWorkers := fs.Int("max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
 	maxShareWorkers := fs.Int("max-share-workers", 0, "maximum concurrent BTE share-generation workers; 0 omits the limit and uses one")
@@ -147,6 +147,10 @@ func genConfig(args []string) error {
 		if err != nil {
 			return err
 		}
+		verificationKeyHex, err := verificationKeyHex(suite, shares[i].V)
+		if err != nil {
+			return err
+		}
 		httpPort := *baseHTTP + i
 		p2pPort := *baseP2P + i
 		httpListen := renderAddressTemplate(templates.httpListen, i, httpPort, p2pPort)
@@ -162,6 +166,8 @@ func genConfig(args []string) error {
 			P2PListenAddr:    p2pListen,
 			P2PAdvertiseAddr: p2pAdvertise,
 			P2PPeerID:        p2pPeerID,
+
+			BTEVerificationKeyHex: verificationKeyHex,
 		})
 		scalarHex, err := marshalScalarHex(shares[i].V)
 		if err != nil {

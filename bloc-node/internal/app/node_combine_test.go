@@ -61,25 +61,15 @@ func TestClaimCombineIsSingleFlight(t *testing.T) {
 	}
 }
 
-func TestFailedCombineRetriesOnlyForNewShares(t *testing.T) {
-	node := combineTestNode(2)
-	attempt, ok := node.claimCombine()
-	if !ok {
-		t.Fatal("initial combine was not claimed")
-	}
-	if node.finishFailedCombine(attempt.shareVersion) {
-		t.Fatal("failed combine requested retry without newer shares")
-	}
-
-	attempt, ok = node.claimCombine()
-	if !ok {
-		t.Fatal("second combine was not claimed")
-	}
-	if err := node.addShare(be.DecryptionShare{OperatorID: 2, BatchID: node.plan.BatchID, SubBatchID: 0, Share: &share.PubShare{I: 2, V: newSuite().G1().Point().Base()}}); err != nil {
-		t.Fatal(err)
-	}
-	if !node.finishFailedCombine(attempt.shareVersion) {
-		t.Fatal("failed combine did not request retry after a newer share")
+func TestClaimCombineCountsOnlyProvenShares(t *testing.T) {
+	for _, state := range []shareState{shareUnchecked, shareInvalid} {
+		node := combineTestNode(2)
+		candidate := node.shareCandidates[1].shares[0]
+		candidate.state = state
+		node.shareCandidates[1].shares[0] = candidate
+		if _, ok := node.claimCombine(); ok {
+			t.Fatalf("combine claimed with a share in state %d", state)
+		}
 	}
 }
 
@@ -97,32 +87,11 @@ func TestSuccessfulResultPreventsFurtherCombine(t *testing.T) {
 	}
 }
 
-func TestCombineAttemptBudgetIsCumulativeAcrossRetries(t *testing.T) {
+func TestRecordCombineStatsRetainsWorkerMetrics(t *testing.T) {
 	node := combineTestNode(2)
-	node.combineAttemptsLeft[0] = 4
-	node.recordCombineStats(be.CombineStats{AttemptsBySubBatch: []int{2}})
-	node.recordCombineStats(be.CombineStats{AttemptsBySubBatch: []int{2}})
-	if node.combineAttemptsLeft[0] != 0 {
-		t.Fatalf("remaining attempts = %d, want 0", node.combineAttemptsLeft[0])
-	}
-	if node.metrics.ShareSubsetAttempts != 4 {
-		t.Fatalf("recorded subset attempts = %d, want 4", node.metrics.ShareSubsetAttempts)
-	}
-	if _, ok := node.claimCombine(); ok {
-		t.Fatal("combine claimed after cumulative budget exhaustion")
-	}
-}
-
-func TestRecordCombineStatsRetainsWorkerMetricsWithoutChangingAttemptBudget(t *testing.T) {
-	node := combineTestNode(2)
-	node.combineAttemptsLeft[0] = 4
-	node.recordCombineStats(be.CombineStats{
-		AttemptsBySubBatch: []int{2},
-		ConfiguredWorkers:  2,
-		EffectiveWorkers:   1,
-	})
-	if node.combineAttemptsLeft[0] != 2 {
-		t.Fatalf("remaining attempts = %d, want 2", node.combineAttemptsLeft[0])
+	node.recordCombineStats(be.CombineStats{ConfiguredWorkers: 2, EffectiveWorkers: 1}, 6)
+	if node.metrics.ShareSubsetAttempts != 6 {
+		t.Fatalf("recorded subset attempts = %d, want 6", node.metrics.ShareSubsetAttempts)
 	}
 	raw, err := json.Marshal(node.metrics)
 	if err != nil {
@@ -158,10 +127,8 @@ func TestTryCombinePassesConfiguredWorkersToBTE(t *testing.T) {
 	node.cluster = fixture.cluster
 	node.cfg.Limits.MaxCombineWorkers = 2
 	node.plan = plan
-	node.combineAttemptsLeft = make([]int, len(plan.SubBatches))
 	shares := make([]be.DecryptionShare, 0, len(plan.SubBatches)*node.cfg.Threshold)
 	for subBatchID := range plan.SubBatches {
-		node.combineAttemptsLeft[subBatchID] = defaultMaxCombineAttemptsPerSubBatch
 		for operatorID := 0; operatorID < node.cfg.Threshold; operatorID++ {
 			share, err := fixture.cluster.MakeShare(fixture.cluster.Shares[operatorID], plan, subBatchID)
 			if err != nil {
@@ -170,7 +137,6 @@ func TestTryCombinePassesConfiguredWorkersToBTE(t *testing.T) {
 			shares = append(shares, share)
 		}
 	}
-	node.shareVersion = uint64(len(shares))
 	setCombineTestShares(node, shares)
 
 	node.tryCombine()
@@ -206,9 +172,7 @@ func combineTestNode(threshold int) *Node {
 			planned:             true,
 			shareGenerationDone: true,
 			plan:                plan,
-			shareVersion:        uint64(len(shares)),
 			shareCandidates:     make(map[int]*operatorShareCandidates),
-			combineAttemptsLeft: []int{defaultMaxCombineAttemptsPerSubBatch},
 		},
 	}
 	setCombineTestShares(node, shares)
@@ -237,89 +201,6 @@ func setCombineTestShares(node *Node, shares []be.DecryptionShare) {
 			}
 			node.shareCandidates[candidate.OperatorID] = candidates
 		}
-		candidates.shares[candidate.SubBatchID] = retainedShare{value: candidate, encoded: encoded}
-	}
-}
-
-// undecryptableCombineNode plans a batch whose second ciphertext has a valid
-// proof but an altered AEAD payload, so no share subset can open it.
-func undecryptableCombineNode(t *testing.T, operators int) (*Node, []be.DecryptionShare) {
-	t.Helper()
-	fixture := newMergePlanBenchmarkFixture(t, 4, 2, true)
-	encoded := make([][]byte, len(fixture.ciphertexts))
-	for i, ciphertext := range fixture.ciphertexts {
-		if i == 1 {
-			ciphertext.EncryptedTx = append([]byte(nil), ciphertext.EncryptedTx...)
-			ciphertext.EncryptedTx[len(ciphertext.EncryptedTx)-1] ^= 1
-		}
-		raw, err := ciphertext.MarshalBinary()
-		if err != nil {
-			t.Fatal(err)
-		}
-		encoded[i] = raw
-	}
-	decoded, err := fixture.cluster.DecodeBatch(encoded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan, err := fixture.cluster.PlanDecodedBatch(decoded)
-	if err != nil {
-		t.Fatal(err)
-	}
-	node := combineTestNode(3)
-	node.cluster = fixture.cluster
-	node.plan = plan
-	node.combineAttemptsLeft = make([]int, len(plan.SubBatches))
-	var shares []be.DecryptionShare
-	for subBatchID := range plan.SubBatches {
-		node.combineAttemptsLeft[subBatchID] = defaultMaxCombineAttemptsPerSubBatch
-		for operatorID := range operators {
-			candidate, err := fixture.cluster.MakeShare(fixture.cluster.Shares[operatorID], plan, subBatchID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			shares = append(shares, candidate)
-		}
-	}
-	node.shareVersion = uint64(len(shares))
-	setCombineTestShares(node, shares)
-	return node, shares
-}
-
-func TestTryCombineFailsSlotWhenEveryOperatorShareCannotDecrypt(t *testing.T) {
-	node, _ := undecryptableCombineNode(t, 4)
-
-	node.tryCombine()
-
-	if node.result != nil {
-		t.Fatal("undecryptable batch produced a result")
-	}
-	if node.failure == nil || node.failure.Reason != "combine" {
-		t.Fatalf("slot failure = %+v, want terminal combine failure", node.failure)
-	}
-}
-
-// With an operator share outstanding the failure may still be one bad share,
-// so the slot must stay open for a retry.
-func TestTryCombineKeepsSlotOpenWhileSharesAreOutstanding(t *testing.T) {
-	node, _ := undecryptableCombineNode(t, 3)
-
-	node.tryCombine()
-
-	if node.failure != nil {
-		t.Fatalf("slot failed before every operator share arrived: %+v", node.failure)
-	}
-}
-
-func TestTryCombineFailsSlotWhenAttemptBudgetIsExhausted(t *testing.T) {
-	node, _ := undecryptableCombineNode(t, 3)
-	for i := range node.combineAttemptsLeft {
-		node.combineAttemptsLeft[i] = 1
-	}
-
-	node.tryCombine()
-
-	if node.failure == nil || node.failure.Reason != "combine" {
-		t.Fatalf("slot failure = %+v, want terminal combine failure", node.failure)
+		candidates.shares[candidate.SubBatchID] = retainedShare{value: candidate, encoded: encoded, state: shareProven}
 	}
 }

@@ -46,7 +46,7 @@ The implemented path provides:
 
 The prototype does not provide a production DVT or block-building system. It
 does not implement DKG, isolated production key custody, a cryptographic common
-coin, public decryption-share verification, execution-client validation,
+coin, execution-client validation,
 Builder API compatibility, proposer signing, slashing, or PBS enforcement.
 The current security and protocol-completeness gaps are recorded in the
 [implementation review](../docs/archive/PROTOCOL_IMPLEMENTATION_REVIEW_2026-07.md).
@@ -151,12 +151,12 @@ timed slot. The direct evaluator `/tx` path remains development scaffolding.
 | Proposal construction | `bloc-node` | Local encrypted candidates | Protobuf `InclusionList(slot, operator, items)`; local canonical JSON hash is diagnostic before ACS | Proposal becomes RBC input | Provider/encoding failure publishes a bounded terminal slot failure |
 | Reliable broadcast | `hbbft` RBC | One opaque proposal per proposer | Available proposal bytes associated with proposer ID | PROOF, ECHO, and READY messages | Invalid/duplicate messages are rejected; no timeout exists in the asynchronous core |
 | Binary agreement and ACS | `hbbft` BBA/ACS | RBC completion signals and BBA messages | Common subset of proposer IDs and proposal bytes | BVAL and AUX messages | ACS waits for all BBA decisions and every truthy RBC result |
-| Accepted-list decoding | `bloc-node` | Proposer-tagged ACS output | Lists whose slot equals the active slot and operator equals proposer | None | Any malformed or mismatched accepted list fails the slot closed |
+| Accepted-list decoding | `bloc-node` | Proposer-tagged ACS output | Lists whose slot equals the active slot and operator equals proposer | None | A malformed, mismatched, or oversized (more than `BMax` items) list is dropped and counted; the slot continues |
 | Agreed-set construction | `bloc-node` inclusion package | Accepted lists | Canonically sorted lists and `AgreedSetHash` | None | Pure deterministic transformation |
-| Merge and bounds | `bloc-node` inclusion package | Canonical accepted lists | Ordered unique ciphertext prefix, `MergedSetHash`, gas and count totals | None | Invalid candidates are skipped; malformed selected BTE data fails later decoding |
-| Ciphertext decode and plan | BTE | Ordered canonical ciphertext bytes | Immutable decoded batch, `BatchID`, `alpha`, and deterministic sub-batches | None | Any selected structural error fails the slot; empty selection completes successfully |
-| Share generation | BTE plus `bloc-node` | Secret share and one planned sub-batch | `DecryptionShare(operator, BatchID, subBatchID, point)` | Direct share envelopes | Proof/share generation error fails the slot; configured withholding sends nothing |
-| Threshold combine | BTE | Plan and candidate shares | Raw plaintext bytes restored to original positions | None | Requires threshold candidates per sub-batch; a bounded worker pool processes independent sub-batches while each sub-batch searches candidate subsets serially and deterministically |
+| Merge and bounds | `bloc-node` inclusion package | Canonical accepted lists | Ordered unique ciphertext prefix, `MergedSetHash`, gas and count totals | None | Invalid candidates are skipped; malformed selected BTE data is dropped by the next stage |
+| Ciphertext decode and plan | BTE | Ordered canonical ciphertext bytes | Immutable decoded batch, `BatchID`, `alpha`, and deterministic sub-batches | None | A ciphertext that does not parse or whose validity proof fails is dropped before planning and not refilled; an empty remainder completes successfully |
+| Share generation | BTE plus `bloc-node` | Secret share and one planned sub-batch | `DecryptionShare(operator, BatchID, subBatchID, point, proof)` | Direct share envelopes | Share generation error fails the slot; configured withholding sends nothing |
+| Threshold combine | BTE | Plan and candidate shares | Raw plaintext bytes restored to original positions | None | Requires threshold proven shares per sub-batch and combines each sub-batch once; a transaction that still does not open is discarded as a per-item error |
 | Materialization | `bloc-node` | Ordered raw bytes | `MaterializedTransactionSet` and `Result` | HTTP result/metrics only | Invalid Ethereum bytes are currently reported per item while the slot still completes |
 
 ## Canonical Identities And Ordering
@@ -202,28 +202,32 @@ only input order used to compute `BatchID` and original positions.
   operator/sub-batch is retained.
 - **Bounded resources:** shared cluster limits cap encoded proposals and every
   inbound/outbound libp2p envelope. Pre-plan share state is bounded by
-  `N*BMax`, post-plan state by `N*alpha`, and invalid-share recovery has a
-  cumulative per-sub-batch attempt budget. Combine concurrency is bounded by
+  `N*BMax`, post-plan state by `N*alpha`, and each operator gets one share
+  check per sub-batch. Combine concurrency is bounded by
   `min(configured workers, planned sub-batches, GOMAXPROCS)`; omission preserves
   the historical one-worker path.
 - **Bounded decode:** selected ciphertext decoding uses a separate bounded
   worker count. One worker is serial-compatible; concurrent decode preserves
-  canonical input order and returns the lowest malformed input index, so it
-  cannot change `BatchID` or the fail-closed slot outcome.
+  canonical input order and reports each malformed input by index, so it cannot
+  change `BatchID` or which ciphertexts are dropped.
 - **Deterministic parallel combine:** workers may complete sub-batches in any
   order, but plaintexts are committed by sub-batch/original position. The
-  lowest failing sub-batch wins, no higher sub-batch starts after a failure, and
-  every attempt that ran is charged to the slot's recovery budget.
+  lowest failing sub-batch wins and no higher sub-batch starts after a failure.
 - **Bounded share generation:** a separate worker count bounds concurrent local
   share generation; shares are still retained and sent in sub-batch order.
-- **Terminal combine failure:** a slot fails with reason `combine` once its
-  recovery budget is spent or every operator's share for the failing sub-batch
-  has been tried. The selected set is never filtered or refilled.
+- **Proven shares:** every share carries a proof that it was made with the
+  sender's key, checked against the public verification keys in the cluster
+  config. Only proven shares count toward the threshold, so any `2f+1` of them
+  give the right key and every correct node opens the same transactions.
 - **Ownership:** successful decoding fixes `BatchID` from accepted wire bytes;
   later caller mutation cannot change decoded ciphertexts or planning identity.
-- **Fail-closed selected data:** malformed accepted lists or selected BTE
-  ciphertexts do not get filtered or refilled. The node records a slot failure
-  and does not publish a successful result.
+- **Garbage is dropped, not fatal:** ACS agrees on bytes, not on their
+  validity. A bad list, an unparsable ciphertext, or a ciphertext with a wrong
+  validity proof is dropped before planning; a payload that does not open under
+  the proven key is discarded after combining. Each rule depends only on agreed
+  bytes and shared config, so correct nodes drop the same items. Dropped items
+  are not replaced from skipped candidates, so garbage with a high self-declared
+  fee can still take block space from honest transactions.
 - **One active slot:** a process replaces slot state only after the previous
   slot completes and the new slot identifier is strictly greater. Old envelopes
   are discarded before active-slot metrics are updated.

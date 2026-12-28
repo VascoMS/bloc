@@ -12,16 +12,21 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"bloc-node/internal/app/ethdemo"
 	"bloc-node/internal/app/inclusion"
 	"btd/be"
+	"btd/curves"
 	"github.com/anthdm/hbbft"
 	"github.com/libp2p/go-libp2p/core/peer"
+	"go.dedis.ch/kyber/v4"
 	"go.dedis.ch/kyber/v4/share"
 )
 
@@ -93,6 +98,9 @@ func newNode(cfg ConfigFile, secrets NodeSecretConfig, id uint64, faults FaultCo
 		return nil, fmt.Errorf("libp2p private key for operator %d derives peer id %s, expected %s", id, derivedPeerID, self.P2PPeerID)
 	}
 	cluster := be.NewNode(btd, pk, secret, cfg.N, cfg.Threshold)
+	if err := setVerificationKeys(cluster, suite, cfg.Nodes); err != nil {
+		return nil, err
+	}
 	node := &Node{
 		cfg:              cfg,
 		self:             self,
@@ -111,6 +119,29 @@ func newNode(cfg ConfigFile, secrets NodeSecretConfig, id uint64, faults FaultCo
 	node.slotState = node.newSlotState(cfg.Slot)
 	node.transport = newLibP2PTransport(node, ProtoEnvelopeCodec{})
 	return node, nil
+}
+
+// setVerificationKeys installs the operators' public share keys, which the BTE
+// library checks against the cluster public key.
+func setVerificationKeys(cluster *be.ClusterBTE, suite curves.Suite, nodes []NodeConfig) error {
+	keys := make([]kyber.Point, len(nodes))
+	for _, node := range nodes {
+		if node.ID >= uint64(len(nodes)) || keys[node.ID] != nil {
+			return fmt.Errorf("node ids must be unique and in [0,%d], got %d", len(nodes)-1, node.ID)
+		}
+		if node.BTEVerificationKeyHex == "" {
+			return fmt.Errorf("operator %d has no BTE verification key; regenerate the cluster config", node.ID)
+		}
+		key, err := unmarshalPointHex(suite, node.BTEVerificationKeyHex)
+		if err != nil {
+			return fmt.Errorf("decode BTE verification key for operator %d: %w", node.ID, err)
+		}
+		keys[node.ID] = key
+	}
+	if err := cluster.SetVerificationKeys(keys); err != nil {
+		return fmt.Errorf("install BTE verification keys: %w", err)
+	}
+	return nil
 }
 
 func (n *Node) newSlotState(slotID uint64) *slotState {
@@ -677,7 +708,10 @@ func (n *Node) collectACSMessagesFrom(messages []hbbft.MessageTuple) ([]pendingE
 
 // handleACSOutput processes an ACS decision. Once ACS has decided, every correct node
 // canonicalizes the decided inclusion lists, applies the deterministic merge
-// rule, plans BTE sub-batches, and gossips decryption shares.
+// rule, drops unusable input, plans BTE sub-batches, and gossips decryption
+// shares. ACS agrees on bytes without checking them, so a corrupt proposer can
+// put anything in its list. What is dropped depends only on those agreed bytes
+// and the shared config, so every correct node plans the same batch.
 func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	if out == nil {
 		return
@@ -689,11 +723,9 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	}
 	decisionAt := time.Now()
 	n.captureACSTrace(out)
-	lists, err := decodeAcceptedLists(n.id, out.OrderedBatches)
-	if err != nil {
-		log.Printf("%v", err)
-		n.markSlotFailed("decode")
-		return
+	lists, rejectedLists := decodeAcceptedLists(n.id, out.OrderedBatches, n.cfg.BMax)
+	for _, reason := range rejectedLists {
+		log.Printf("event=list_rejected node_id=%d slot=%d reason=%q", n.self.ID, n.id, reason)
 	}
 	decodedAt := time.Now()
 	agreed := inclusion.NewAgreedSet(n.id, lists)
@@ -704,7 +736,7 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	for _, item := range merged.Items {
 		encodedCiphertexts = append(encodedCiphertexts, item.Ciphertext)
 	}
-	decodedBatch, decodeStats, err := n.cluster.DecodeBatchBounded(encodedCiphertexts, be.DecodeOptions{
+	decodedBatch, rejections, decodeStats, err := n.cluster.AdmitBatchBounded(encodedCiphertexts, be.DecodeOptions{
 		MaxWorkers: n.cfg.Limits.MaxDecodeWorkers,
 	})
 	ciphertextsAt := time.Now()
@@ -714,6 +746,18 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 		n.markSlotFailed("decode")
 		return
 	}
+	if rejected := len(encodedCiphertexts) - decodedBatch.Len(); rejected > 0 {
+		for i, reason := range rejections {
+			if reason != nil {
+				log.Printf("event=ciphertext_rejected node_id=%d slot=%d hash=%s reason=%q", n.self.ID, n.id, merged.Items[i].Hash, reason)
+			}
+		}
+		merged = merged.Keep(func(i int) bool { return rejections[i] == nil })
+	}
+	n.mu.Lock()
+	n.metrics.RejectedLists = len(rejectedLists)
+	n.metrics.RejectedCiphertexts = len(encodedCiphertexts) - decodedBatch.Len()
+	n.mu.Unlock()
 	if decodedBatch.Len() == 0 {
 		n.finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, mergedAt, ciphertextsAt, agreed, merged)
 		return
@@ -732,10 +776,6 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	}
 	n.plan = plan
 	n.pruneShareCandidatesLocked(plan)
-	n.combineAttemptsLeft = make([]int, len(plan.SubBatches))
-	for i := range n.combineAttemptsLeft {
-		n.combineAttemptsLeft[i] = n.cfg.Limits.MaxCombineAttemptsPerSubBatch
-	}
 	n.metricTimes.acsDecision = decisionAt
 	n.metricTimes.acsOutputDecoded = decodedAt
 	n.metricTimes.agreedSetDone = agreedAt
@@ -787,20 +827,42 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 		n.result.Metrics = n.metrics.snapshot()
 	}
 	n.mu.Unlock()
+	n.checkEarlyShares(len(plan.SubBatches))
 	n.tryCombine()
+}
+
+// checkEarlyShares checks the proofs of shares that arrived before the plan was
+// known. It shares the share-worker limit and stops at the threshold.
+func (n *Node) checkEarlyShares(subBatches int) {
+	var next atomic.Int64
+	var workers sync.WaitGroup
+	for range min(max(1, n.cfg.Limits.MaxShareWorkers), subBatches, runtime.GOMAXPROCS(0)) {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for id := int(next.Add(1) - 1); id < subBatches; id = int(next.Add(1) - 1) {
+				for _, operatorID := range n.nodeIDs {
+					if err := n.checkShare(int(operatorID), id); err != nil {
+						log.Printf("early share from %d: %v", operatorID, err)
+					}
+				}
+			}
+		}()
+	}
+	workers.Wait()
 }
 
 // publishOwnShare retains one local share and sends it to every other operator.
 func (n *Node) publishOwnShare(d be.DecryptionShare) error {
-	if err := n.addShare(d); err != nil {
+	if err := n.retainShare(d, shareProven); err != nil {
 		return fmt.Errorf("add own share: %w", err)
+	}
+	if n.faults.CorruptShare {
+		d = n.corruptShare(d)
 	}
 	wire, err := n.marshalShare(d)
 	if err != nil {
 		return fmt.Errorf("marshal share: %w", err)
-	}
-	if n.faults.CorruptShare {
-		wire.PointHex = corruptHex(wire.PointHex)
 	}
 	for _, peer := range n.nodeIDs {
 		if peer != n.self.ID {
@@ -822,22 +884,38 @@ func (n *Node) captureACSTrace(out *hbbft.SlotOutput) {
 	n.mu.Unlock()
 }
 
-func decodeAcceptedLists(expectedSlot uint64, batches []hbbft.AcceptedBatch) ([]InclusionList, error) {
+// corruptShare returns a well-formed share with the wrong value, so that the
+// corrupt-share fault reaches the receivers' proof check.
+func (n *Node) corruptShare(d be.DecryptionShare) be.DecryptionShare {
+	g := n.suite.G1()
+	d.Share = &share.PubShare{I: d.Share.I, V: g.Point().Add(d.Share.V, g.Point().Base())}
+	return d
+}
+
+// decodeAcceptedLists returns the usable lists and one reason for every list it
+// dropped. A correct proposer never sends an unusable list.
+func decodeAcceptedLists(expectedSlot uint64, batches []hbbft.AcceptedBatch, bmax int) ([]InclusionList, []error) {
 	lists := make([]InclusionList, 0, len(batches))
+	var rejected []error
 	for _, accepted := range batches {
 		list, err := inclusion.DecodeList(accepted.Batch)
+		switch {
+		case err != nil:
+			err = fmt.Errorf("decode accepted inclusion list from %d: %w", accepted.ProposerID, err)
+		case list.Slot != expectedSlot:
+			err = fmt.Errorf("accepted inclusion list from %d has slot %d, expected %d", accepted.ProposerID, list.Slot, expectedSlot)
+		case list.OperatorID != accepted.ProposerID:
+			err = fmt.Errorf("accepted inclusion list from proposer %d claims operator %d", accepted.ProposerID, list.OperatorID)
+		case len(list.Items) > bmax:
+			err = fmt.Errorf("accepted inclusion list from %d has %d items, maximum %d", accepted.ProposerID, len(list.Items), bmax)
+		}
 		if err != nil {
-			return nil, fmt.Errorf("decode accepted inclusion list from %d: %w", accepted.ProposerID, err)
-		}
-		if list.Slot != expectedSlot {
-			return nil, fmt.Errorf("accepted inclusion list from %d has slot %d, expected %d", accepted.ProposerID, list.Slot, expectedSlot)
-		}
-		if list.OperatorID != accepted.ProposerID {
-			return nil, fmt.Errorf("accepted inclusion list from proposer %d claims operator %d", accepted.ProposerID, list.OperatorID)
+			rejected = append(rejected, err)
+			continue
 		}
 		lists = append(lists, list)
 	}
-	return lists, nil
+	return lists, rejected
 }
 
 // finishEmptyMaterializedSet records a successful slot result when ACS decides
@@ -904,8 +982,9 @@ func (n *Node) finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, merge
 	log.Printf("event=result_available node_id=%d slot=%d selected_txs=0 selected_gas=%d empty=true", n.self.ID, n.id, merged.SelectedGas)
 }
 
-// tryCombine attempts BTE reconstruction once the node has threshold shares for
-// every planned sub-batch.
+// tryCombine reconstructs the batch once the node has threshold proven shares for
+// every planned sub-batch. The key is then certain, so this runs once per slot
+// and a ciphertext that still does not open is discarded on every correct node.
 func (n *Node) tryCombine() {
 	attempt, ok := n.claimCombine()
 	if !ok {
@@ -915,19 +994,13 @@ func (n *Node) tryCombine() {
 	thresholdAt := time.Now()
 	log.Printf("event=threshold_reached node_id=%d slot=%d batch_id=%s shares=%d", n.self.ID, n.id, hex.EncodeToString(attempt.plan.BatchID[:]), len(shares))
 	results, stats, err := n.cluster.CombineSharesBounded(attempt.plan, shares, be.CombineOptions{
-		MaxAttemptsPerSubBatch:  n.cfg.Limits.MaxCombineAttemptsPerSubBatch,
-		AttemptLimitsBySubBatch: append([]int(nil), attempt.attemptLimits...),
-		MaxWorkers:              n.cfg.Limits.MaxCombineWorkers,
+		MaxWorkers:     n.cfg.Limits.MaxCombineWorkers,
+		SharesVerified: true,
 	})
-	n.recordCombineStats(stats)
+	n.recordCombineStats(stats, len(attempt.plan.SubBatches))
 	if err != nil {
 		log.Printf("combine shares: %v", err)
-		if n.combineCannotRecover(attempt, err) {
-			n.markSlotFailed("combine")
-		}
-		if n.finishFailedCombine(attempt.shareVersion) {
-			n.tryCombine()
-		}
+		n.markSlotFailed("combine")
 		return
 	}
 	combineAt := time.Now()
@@ -935,8 +1008,10 @@ func (n *Node) tryCombine() {
 	plaintextHashes := make([]string, len(results))
 	ethereumTxHashes := make([]string, len(results))
 	ethereumTxs := make([]EthereumTxSummary, len(results))
+	undecryptable := 0
 	for i, r := range results {
 		if r.Err != nil {
+			undecryptable++
 			plaintexts[i] = "ERROR:" + r.Err.Error()
 			plaintextHashes[i] = ""
 			continue
@@ -967,6 +1042,7 @@ func (n *Node) tryCombine() {
 	n.mu.Lock()
 	n.combineInFlight = false
 	if n.result == nil && n.failure == nil {
+		n.metrics.UndecryptableCiphertexts = undecryptable
 		n.metricTimes.threshold = thresholdAt
 		n.metricTimes.combineDone = combineAt
 		n.metricTimes.materialized = materializedAt
@@ -989,63 +1065,38 @@ func (n *Node) tryCombine() {
 }
 
 type combineAttempt struct {
-	plan          be.BatchPlan
-	material      MaterializedTransactionSet
-	shares        []be.DecryptionShare
-	shareVersion  uint64
-	attemptLimits []int
+	plan     be.BatchPlan
+	material MaterializedTransactionSet
+	shares   []be.DecryptionShare
 }
 
-// claimCombine admits at most one expensive reconstruction per node. Share
-// receipt remains independent, and a snapshot version allows a failed attempt
-// to retry only when it can include newly accepted shares.
+// claimCombine admits exactly one reconstruction per slot, once local share
+// generation is done and every sub-batch has threshold proven shares.
 func (n *Node) claimCombine() (combineAttempt, bool) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if n.result != nil || n.failure != nil || !n.planned || !n.shareGenerationDone || n.combineInFlight {
 		return combineAttempt{}, false
 	}
-	shares := n.retainedSharesLocked()
-	if !hasThresholdPerSubBatch(shares, n.plan, n.cfg.Threshold) {
-		return combineAttempt{}, false
-	}
-	for i := range n.plan.SubBatches {
-		if i >= len(n.combineAttemptsLeft) || n.combineAttemptsLeft[i] <= 0 {
-			return combineAttempt{}, false
-		}
-	}
-	if len(shares) == 0 {
+	shares := n.provenSharesLocked()
+	if len(shares) == 0 || !hasThresholdPerSubBatch(shares, n.plan, n.cfg.Threshold) {
 		return combineAttempt{}, false
 	}
 	n.combineInFlight = true
 	n.metrics.CombineAttempts++
-	return combineAttempt{
-		plan:          n.plan,
-		material:      n.material,
-		shares:        shares,
-		shareVersion:  n.shareVersion,
-		attemptLimits: append([]int(nil), n.combineAttemptsLeft...),
-	}, true
+	return combineAttempt{plan: n.plan, material: n.material, shares: shares}, true
 }
 
-func (n *Node) recordCombineStats(stats be.CombineStats) {
+// recordCombineStats counts one share subset per sub-batch, which is all that
+// proven shares ever need.
+func (n *Node) recordCombineStats(stats be.CombineStats, subBatches int) {
 	n.mu.Lock()
 	n.metrics.CombineWorkersConfigured = stats.ConfiguredWorkers
 	n.metrics.CombineWorkersEffective = stats.EffectiveWorkers
-	total := 0
-	for subBatchID, attempts := range stats.AttemptsBySubBatch {
-		if subBatchID < len(n.combineAttemptsLeft) {
-			n.combineAttemptsLeft[subBatchID] -= attempts
-			if n.combineAttemptsLeft[subBatchID] < 0 {
-				n.combineAttemptsLeft[subBatchID] = 0
-			}
-		}
-		n.metrics.ShareSubsetAttempts += attempts
-		total += attempts
-	}
+	n.metrics.ShareSubsetAttempts += subBatches
 	n.mu.Unlock()
 	if n.observability != nil {
-		n.observability.recordShareSubsetAttempts(total)
+		n.observability.recordShareSubsetAttempts(subBatches)
 	}
 }
 
@@ -1054,39 +1105,6 @@ func (n *Node) recordDecodeStats(stats be.DecodeStats) {
 	defer n.mu.Unlock()
 	n.metrics.DecodeWorkersConfigured = stats.ConfiguredWorkers
 	n.metrics.DecodeWorkersEffective = stats.EffectiveWorkers
-}
-
-// combineCannotRecover reports whether no future share can change a failed
-// combine: either an attempt budget is spent, or the failing sub-batch already
-// had a candidate from every operator and no threshold subset of them worked.
-func (n *Node) combineCannotRecover(attempt combineAttempt, err error) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	for _, left := range n.combineAttemptsLeft {
-		if left <= 0 {
-			return true
-		}
-	}
-	var failure *be.SubBatchError
-	if !errors.As(err, &failure) {
-		return false
-	}
-	candidates := 0
-	for _, candidate := range attempt.shares {
-		if candidate.SubBatchID == failure.SubBatchID {
-			candidates++
-		}
-	}
-	return candidates == n.cfg.N
-}
-
-// finishFailedCombine releases the single-flight claim and reports whether a
-// newer share set makes exactly one immediate retry useful.
-func (n *Node) finishFailedCombine(attemptVersion uint64) bool {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	n.combineInFlight = false
-	return n.result == nil && n.failure == nil && n.shareVersion > attemptVersion
 }
 
 // addWireShare validates and converts a transport share into the BTE library
@@ -1115,6 +1133,10 @@ func (n *Node) addWireShare(w WireShare) error {
 	if err != nil {
 		return n.rejectShare("encoding", "decode share point: %v", err)
 	}
+	proof, err := n.cluster.UnmarshalShareProof(w.Proof)
+	if err != nil {
+		return n.rejectShare("encoding", "decode share proof: %v", err)
+	}
 	var id [32]byte
 	copy(id[:], batchID)
 	return n.addShare(be.DecryptionShare{
@@ -1122,11 +1144,64 @@ func (n *Node) addWireShare(w WireShare) error {
 		BatchID:    id,
 		SubBatchID: w.SubBatchID,
 		Share:      &share.PubShare{I: uint32(w.OperatorID), V: point},
+		Proof:      proof,
 	})
 }
 
-// addShare deduplicates a BTE share and updates share-related metrics.
+// addShare retains a received share and, once the plan is known, checks its
+// proof. Earlier shares are checked by checkEarlyShares.
 func (n *Node) addShare(d be.DecryptionShare) error {
+	if err := n.retainShare(d, shareUnchecked); err != nil {
+		return err
+	}
+	return n.checkShare(d.OperatorID, d.SubBatchID)
+}
+
+// checkShare verifies a retained share's proof. It does nothing without a plan,
+// for a share already checked, or for a sub-batch that has enough proven shares.
+func (n *Node) checkShare(operatorID, subBatchID int) error {
+	n.mu.Lock()
+	candidate, ok := n.uncheckedShareLocked(operatorID, subBatchID)
+	plan := n.plan
+	n.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	proofErr := n.cluster.VerifyShare(plan, candidate.value)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	// Another goroutine may have checked the same share in the meantime.
+	if current := n.shareCandidates[operatorID].shares[subBatchID]; current.state != shareUnchecked {
+		return nil
+	}
+	candidate.state = shareProven
+	if proofErr != nil {
+		candidate.state = shareInvalid
+		n.recordShareRejectedLocked("proof")
+	}
+	n.shareCandidates[operatorID].shares[subBatchID] = candidate
+	return proofErr
+}
+
+func (n *Node) uncheckedShareLocked(operatorID, subBatchID int) (retainedShare, bool) {
+	if !n.planned || n.result != nil || n.failure != nil || n.shareCandidates[operatorID] == nil {
+		return retainedShare{}, false
+	}
+	candidate, ok := n.shareCandidates[operatorID].shares[subBatchID]
+	if !ok || candidate.state != shareUnchecked {
+		return retainedShare{}, false
+	}
+	proven := 0
+	for _, candidates := range n.shareCandidates {
+		if candidates.shares[subBatchID].state == shareProven {
+			proven++
+		}
+	}
+	return candidate, proven < n.cfg.Threshold
+}
+
+// retainShare deduplicates a BTE share and updates share-related metrics.
+func (n *Node) retainShare(d be.DecryptionShare, state shareState) error {
 	if _, ok := n.peers[uint64(d.OperatorID)]; !ok || d.OperatorID < 0 {
 		return n.rejectShare("membership", "share operator %d is not configured", d.OperatorID)
 	}
@@ -1174,13 +1249,12 @@ func (n *Node) addShare(d be.DecryptionShare) error {
 	}
 	candidates.batchID = d.BatchID
 	candidates.batchSet = true
-	candidates.shares[d.SubBatchID] = retainedShare{value: d, encoded: append([]byte(nil), encoded...)}
+	candidates.shares[d.SubBatchID] = retainedShare{value: d, encoded: append([]byte(nil), encoded...), state: state}
 	if n.retainedShareCountLocked() > n.cfg.N*n.cfg.BMax {
 		delete(candidates.shares, d.SubBatchID)
 		n.recordShareRejectedLocked("capacity")
 		return fmt.Errorf("share retention capacity exceeded")
 	}
-	n.shareVersion++
 	n.metrics.SharesAccepted++
 	if n.observability != nil {
 		n.observability.recordShareAccepted()
@@ -1216,7 +1290,7 @@ func (n *Node) retainedShareCountLocked() int {
 	return total
 }
 
-func (n *Node) retainedSharesLocked() []be.DecryptionShare {
+func (n *Node) provenSharesLocked() []be.DecryptionShare {
 	out := make([]be.DecryptionShare, 0, n.retainedShareCountLocked())
 	for _, operatorID := range n.nodeIDs {
 		candidates := n.shareCandidates[int(operatorID)]
@@ -1229,7 +1303,9 @@ func (n *Node) retainedSharesLocked() []be.DecryptionShare {
 		}
 		sort.Ints(subBatchIDs)
 		for _, subBatchID := range subBatchIDs {
-			out = append(out, candidates.shares[subBatchID].value)
+			if candidates.shares[subBatchID].state == shareProven {
+				out = append(out, candidates.shares[subBatchID].value)
+			}
 		}
 	}
 	return out
@@ -1255,11 +1331,16 @@ func (n *Node) marshalShare(d be.DecryptionShare) (WireShare, error) {
 	if err != nil {
 		return WireShare{}, err
 	}
+	proof, err := d.Proof.MarshalBinary()
+	if err != nil {
+		return WireShare{}, err
+	}
 	return WireShare{
 		OperatorID: d.OperatorID,
 		BatchIDHex: hex.EncodeToString(d.BatchID[:]),
 		SubBatchID: d.SubBatchID,
 		PointHex:   pointHex,
+		Proof:      proof,
 	}, nil
 }
 
@@ -1414,16 +1495,6 @@ func cloneInt64Map(in map[string]int64) map[string]int64 {
 		out[k] = v
 	}
 	return out
-}
-
-func corruptHex(s string) string {
-	if s == "" {
-		return s
-	}
-	if s[0] == '0' {
-		return "1" + s[1:]
-	}
-	return "0" + s[1:]
 }
 
 func (n *Node) writeResultWhenReady(path string) {

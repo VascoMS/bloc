@@ -119,7 +119,7 @@ func parseEC2ConfigOptions(args []string) (ec2ConfigOptions, error) {
 	fs.Uint64Var(&options.DefaultTxGas, "default-tx-gas", 21000, "default gas assigned to raw/synthetic submissions")
 	fs.IntVar(&options.Limits.MaxProposalBytes, "max-proposal-bytes", defaultMaxProposalBytes, "maximum encoded inclusion-list proposal bytes")
 	fs.IntVar(&options.Limits.MaxEnvelopeBytes, "max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
-	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "cumulative threshold-subset attempts per sub-batch")
+	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
 	fs.IntVar(&options.Limits.MaxCombineWorkers, "max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
 	fs.IntVar(&options.Limits.MaxDecodeWorkers, "max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
 	fs.StringVar(&options.PrometheusURL, "prometheus-url", "http://127.0.0.1:9090", "Prometheus URL to record in remote evaluator metadata")
@@ -292,6 +292,10 @@ func buildEC2Configs(inventory ec2Inventory, options ec2ConfigOptions) (ConfigFi
 		if err != nil {
 			return ConfigFile{}, nil, nil, remoteEvalConfig{}, fmt.Errorf("node %d p2p host: %w", host.ID, err)
 		}
+		verificationKeyHex, err := verificationKeyHex(suite, shares[host.ID].V)
+		if err != nil {
+			return ConfigFile{}, nil, nil, remoteEvalConfig{}, err
+		}
 		p2pPrivHex, p2pPeerID, err := generateLibP2PIdentity()
 		if err != nil {
 			return ConfigFile{}, nil, nil, remoteEvalConfig{}, err
@@ -310,6 +314,8 @@ func buildEC2Configs(inventory ec2Inventory, options ec2ConfigOptions) (ConfigFi
 			P2PListenAddr:    fmt.Sprintf("/ip4/0.0.0.0/tcp/%d", options.P2PPort),
 			P2PAdvertiseAddr: p2pAdvertise,
 			P2PPeerID:        p2pPeerID,
+
+			BTEVerificationKeyHex: verificationKeyHex,
 		})
 		scalarHex, err := marshalScalarHex(shares[host.ID].V)
 		if err != nil {

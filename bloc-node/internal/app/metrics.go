@@ -295,7 +295,7 @@ func normalizeProtocolRejection(reason string) string {
 
 func normalizeShareRejection(reason string) string {
 	switch reason {
-	case "membership", "batch", "sub_batch", "encoding", "conflict", "capacity":
+	case "membership", "batch", "sub_batch", "encoding", "conflict", "capacity", "proof":
 		return reason
 	default:
 		return "unknown"

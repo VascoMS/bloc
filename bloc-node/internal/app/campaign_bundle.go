@@ -60,6 +60,9 @@ type campaignBundle struct {
 	Identity     campaignIdentity
 	Corpus       corpusProvenance
 	Manifest     campaignBundleManifest
+	// VerificationKeysHex is derived from the bundled operator secrets, so the
+	// frozen identity format does not change.
+	VerificationKeysHex []string
 }
 
 type campaignCorpusDocument struct {
@@ -238,7 +241,8 @@ func readCampaignBundlePublicInputs(root string) (campaignBundle, string, error)
 	if len(entries) != identity.N {
 		return campaignBundle{}, "", fmt.Errorf("campaign secret directory has %d entries, want %d", len(entries), identity.N)
 	}
-	if err := verifyCampaignSecrets(identity, crs, secretDir); err != nil {
+	verificationKeysHex, err := verifyCampaignSecrets(identity, crs, secretDir)
+	if err != nil {
 		return campaignBundle{}, "", fmt.Errorf("verify campaign secrets: %w", err)
 	}
 	corpus, indexAssignment, err := readCampaignBundleCorpus(corpusPath)
@@ -251,6 +255,7 @@ func readCampaignBundlePublicInputs(root string) (campaignBundle, string, error)
 	return campaignBundle{
 		Root: rootPath, IdentityPath: identityPath, CRSPath: crsPath,
 		CorpusPath: corpusPath, SecretDir: secretDir, Identity: identity, Corpus: corpus,
+		VerificationKeysHex: verificationKeysHex,
 	}, indexAssignment, nil
 }
 

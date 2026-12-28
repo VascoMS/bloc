@@ -218,18 +218,18 @@ func TestShareAdmissionIsBoundedAndPrunedToPlan(t *testing.T) {
 		t.Fatalf("post-plan retained shares = %d, want %d", got, want)
 	}
 
-	if err := node.addShare(testDecryptionShare(node, 0, 0, batchID, false)); err != nil {
+	if err := node.retainShare(testDecryptionShare(node, 0, 0, batchID, false), shareUnchecked); err != nil {
 		t.Fatalf("identical duplicate rejected: %v", err)
 	}
-	if err := node.addShare(testDecryptionShare(node, 0, 0, batchID, true)); err == nil || !strings.Contains(err.Error(), "conflicting") {
+	if err := node.retainShare(testDecryptionShare(node, 0, 0, batchID, true), shareUnchecked); err == nil || !strings.Contains(err.Error(), "conflicting") {
 		t.Fatalf("conflicting duplicate error = %v", err)
 	}
 	var otherBatch [32]byte
 	otherBatch[0] = 2
-	if err := node.addShare(testDecryptionShare(node, 1, 0, otherBatch, false)); err == nil || !strings.Contains(err.Error(), "batch") {
+	if err := node.retainShare(testDecryptionShare(node, 1, 0, otherBatch, false), shareUnchecked); err == nil || !strings.Contains(err.Error(), "batch") {
 		t.Fatalf("wrong batch error = %v", err)
 	}
-	if err := node.addShare(testDecryptionShare(node, 1, 2, batchID, false)); err == nil || !strings.Contains(err.Error(), "sub-batch") {
+	if err := node.retainShare(testDecryptionShare(node, 1, 2, batchID, false), shareUnchecked); err == nil || !strings.Contains(err.Error(), "sub-batch") {
 		t.Fatalf("wrong sub-batch error = %v", err)
 	}
 }
@@ -249,6 +249,8 @@ func TestShareAdmissionRejectsUnknownOperatorAndIndexMismatch(t *testing.T) {
 
 func TestWireShareAdmissionRequiresCanonicalLengths(t *testing.T) {
 	node := resourceSafetyTestNode(4)
+	fixture, _ := decodeMetricsTestNode(t, 0)
+	node.cluster = fixture.cluster
 	pointHex, err := marshalPointHex(node.suite.G1().Point().Base())
 	if err != nil {
 		t.Fatal(err)
@@ -258,6 +260,7 @@ func TestWireShareAdmissionRequiresCanonicalLengths(t *testing.T) {
 		BatchIDHex: strings.Repeat("00", 32),
 		SubBatchID: 0,
 		PointHex:   pointHex,
+		Proof:      make([]byte, be.ShareProofSize),
 	}
 	if err := node.addWireShare(valid); err != nil {
 		t.Fatalf("canonical share rejected: %v", err)

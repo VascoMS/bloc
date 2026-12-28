@@ -5,24 +5,19 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
-
-	"go.dedis.ch/kyber/v4/share"
 )
 
 const defaultCombineWorkers = 1
 
 type preparedSubBatch struct {
-	id           int
-	items        []BatchItem
-	shares       []*share.PubShare
-	attemptLimit int
+	id     int
+	shares []DecryptionShare
 }
 
 type subBatchOutcome struct {
-	id       int
-	results  []positionedPlaintextResult
-	attempts int
-	err      error
+	id      int
+	results []positionedPlaintextResult
+	err     error
 }
 
 // SubBatchError identifies the lowest failing sub-batch of a combine call.
@@ -110,16 +105,12 @@ func runSubBatchJobs(workerCount int, jobs []preparedSubBatch, combine func(prep
 	return outcomes, nil
 }
 
-// commitSubBatchOutcomes charges every attempt that actually ran, including
-// speculative work above a failure, and selects the lowest failing sub-batch.
-func commitSubBatchOutcomes(outcomes []subBatchOutcome) ([]int, error) {
-	attempts := make([]int, len(outcomes))
-	var failure error
+// lowestSubBatchFailure selects the lowest failing sub-batch, if any.
+func lowestSubBatchFailure(outcomes []subBatchOutcome) error {
 	for id, outcome := range outcomes {
-		attempts[id] = outcome.attempts
-		if outcome.err != nil && failure == nil {
-			failure = &SubBatchError{SubBatchID: id, Err: outcome.err}
+		if outcome.err != nil {
+			return &SubBatchError{SubBatchID: id, Err: outcome.err}
 		}
 	}
-	return attempts, failure
+	return nil
 }

@@ -6,7 +6,7 @@
 encryption implementation plus a cluster-facing Go API for raw transaction
 bytes. It owns BTE setup, hybrid encryption, canonical ciphertext encoding,
 structural validation, deterministic batch planning, decryption-share
-generation, threshold reconstruction, and authenticated AEAD opening.
+generation and proofs, threshold reconstruction, and authenticated AEAD opening.
 
 The library does not run consensus, select transactions, transport shares,
 validate Ethereum semantics, construct execution payloads, or manage operator
@@ -40,8 +40,8 @@ paper's setup and key-custody assumptions.
 - `DecodedBatch` privately owns parsed ciphertexts, the `BatchID` computed from
   accepted canonical bytes.
 - `BatchPlan` exposes `BatchID`, `Alpha`, and ordered `BatchItem` sub-batches.
-- `DecryptionShare` exposes operator ID, `BatchID`, sub-batch ID, and a Kyber
-  public share.
+- `DecryptionShare` exposes operator ID, `BatchID`, sub-batch ID, a Kyber
+  public share, and its `ShareProof`.
 
 ### Construction APIs
 
@@ -63,7 +63,8 @@ Generic callers may use:
 - `DecodeBatch`
 - `DecodeAndPlanBatch`
 
-`bloc-node` uses the same canonical decode/plan APIs. Slot and cluster labels
+`bloc-node` uses `AdmitBatchBounded`, which drops bad ciphertexts instead of
+failing the batch, followed by `PlanDecodedBatch`. Slot and cluster labels
 are protocol-envelope and routing metadata, not ciphertext fields.
 
 ## Cryptographic Data Flow
@@ -109,9 +110,9 @@ a secret whose cluster or operator identity does not match.
    point, public key, proof commitments, index, padded message, punctured key,
    and ElGamal points.
 
-`VerifyCT` checks index bounds and the three proof equations. Proof verification
-is deferred until share generation or batch combine; planning validates
-metadata and structure but not the proof equations.
+`VerifyCT` checks index bounds and the three proof equations. `AdmitBatchBounded`
+checks proofs while decoding and marks the batch, so share generation and combine
+do not repeat the check. Batches decoded any other way are checked in both.
 
 ### 3. Hybrid transaction encryption
 
@@ -182,6 +183,10 @@ Validation covers:
 - standard GCM nonce and minimum payload shape; and
 - canonical end-of-input for both encodings.
 
+`AdmitBatchBounded(encoded, options)` applies the same parsing plus `VerifyCT`
+to every item, keeps the valid ones in input order, and returns one error or nil
+per input. `BatchID` then covers only the admitted items.
+
 After every item succeeds, `DecodedBatch` calculates `BatchID` directly from
 the accepted encoded slices and does not retain those slices. `Ciphertexts()`
 deep-copies byte slices and every Kyber point/scalar. Later source or caller
@@ -231,30 +236,55 @@ may reorder work, but combine writes results back to these positions.
 ### Share generation
 
 `MakeShare(secret, plan, subBatchID)` extracts the sub-batch capsules and calls
-`BatchDecWithShare` with proof verification enabled. The lower layer:
+`BatchDecWithShare`. The lower layer:
 
 1. rejects more than `BMax` capsules and duplicate puncture indices;
-2. verifies every BTE proof;
+2. verifies every BTE proof, unless admission already did;
 3. homomorphically adds the threshold-ElGamal ciphertexts; and
 4. multiplies the aggregate ElGamal `A` point by the operator's Shamir share.
 
 The returned share is tagged with application operator ID, `BatchID`, and
-sub-batch ID. There is no public proof that the partial decryption share is
-correct.
+sub-batch ID, and carries a proof that it is correct.
+
+### Share proofs
+
+Operator `j` holds secret `s` and has public verification key `P = s*G`. Its
+share for a sub-batch is `D = s*A`, where `A` is the sub-batch's aggregate
+ElGamal point. The proof shows that `P` and `D` use the same `s`
+(Chaum-Pedersen, made non-interactive with Fiat-Shamir):
+
+```text
+r random;  R1 = r*G;  R2 = r*A
+c = H("bloc-share-proof-v1", suite, BatchID, subBatchID, operatorID,
+      clusterPublicKey, A, P, D, R1, R2)
+z = r + c*s
+proof = c || z                                          (64 bytes)
+verify: c == H(..., z*G - c*P, z*A - c*D)
+```
+
+`VerifyShare(plan, share)` recomputes `A` from the plan, so a proof for another
+batch, sub-batch, or operator fails. `SetVerificationKeys` accepts a key set only
+if it has `n` keys that are one degree `t-1` sharing of the cluster public key
+and match any locally held secret. `NewClusterBTE` derives the keys from its
+shares; `NewNode` callers must install them.
+
+This is the public share proof that BEAT-MEV proposes against selective
+decryption attacks (section 6). Discarding a garbage AEAD payload is this
+repository's addition, because the hybrid envelope is too.
 
 ### Candidate-share validation
 
 `CombineSharesBounded` rejects a candidate whose `BatchID` differs, whose
 sub-batch or operator ID is out of range, whose application operator ID is
 duplicated within a sub-batch, or whose Kyber share index does not equal that
-operator ID. It requires at least `t` candidates for every sub-batch and sorts
-Kyber shares by their interpolation index.
+operator ID. It verifies share proofs unless the caller sets
+`CombineOptions.SharesVerified`, ignores shares whose proof fails, and requires
+at least `t` proven shares for every sub-batch.
 
 ### Threshold reconstruction
 
-Because individual shares are not verifiable, `combineSubBatch` enumerates
-threshold-sized subsets until one reconstructs valid capsule secrets and all
-AEAD/plaintext-hash checks succeed. For each candidate subset:
+Proven shares interpolate to the right key, so `combineSubBatch` uses the first
+`t` of them and runs once. It works as follows:
 
 1. interpolate the aggregate threshold-ElGamal secret;
 2. for each capsule, evaluate the aggregate PRF and all other punctured keys;
@@ -263,27 +293,23 @@ AEAD/plaintext-hash checks succeed. For each candidate subset:
 5. derive and authenticate-decrypt the raw bytes; and
 6. check the committed SHA-256 plaintext hash.
 
-Results are returned in original consensus order. Trying combinations tolerates
-some malformed extra shares, but it can become combinatorially expensive when
-many unverified candidates are admitted.
+Results are returned in original consensus order. If steps 4 to 6 fail for one
+item, only that item gets an error: the key is certain, so its sender encrypted
+garbage, and every correct node reaches the same conclusion.
 
-`CombineSharesBounded` completes full serial preflight before starting work,
+`CombineSharesBounded` completes metadata preflight before starting work,
 then submits one immutable job per planned sub-batch to a bounded worker pool.
-Subset enumeration inside each job remains serial and keeps its existing
-operator-order and attempt-budget semantics. Outcomes are committed in
-sub-batch order, so parallel completion cannot change plaintext order or the
+Outcomes are committed in sub-batch order, so parallel completion cannot change plaintext order or the
 lowest reported failure, which is returned as `SubBatchError`. Once a sub-batch
 fails, no higher sub-batch starts; lower ones and work already in flight
-finish. `CombineStats` charges every attempt that ran, so a failed call with
-several workers can include attempts above the failing sub-batch. With one
-worker the attempt vector matches the serial prefix.
+finish.
 
 `CombineOptions.MaxWorkers` normalizes zero to one for programmatic
 compatibility. The node configuration loader separately distinguishes omission,
 which becomes one, from an explicit zero or negative value, which is invalid.
 The effective count for a nonempty plan is
 `min(configured, sub-batches, GOMAXPROCS)`. `CombineStats` reports configured
-and effective counts alongside attempts by sub-batch.
+and effective counts.
 
 `MakeSharesBounded` generates one operator's shares for all planned sub-batches
 with the same kind of worker bound. It hands shares to its caller one at a time
@@ -310,12 +336,12 @@ returning. Zero workers means one.
 
 - Structural, version, scope, context, point/scalar, length, AEAD-shape, and
   trailing-byte errors are returned, not filtered.
-- Proof failure occurs during `MakeShare` and lower-level combine.
-- A selected malformed ciphertext therefore prevents share generation or
-  planning for the entire batch in the active application.
+- `DecodeBatch` fails on the first malformed item. `AdmitBatchBounded` instead
+  drops each malformed or unproven item and reports why.
 - Wrong-batch and malformed shares are errors at the library boundary. The node
-  prefilters wrong-batch shares and retries combine only after new candidates
-  arrive.
+  prefilters wrong-batch shares and combines only proven ones.
+- A payload that does not open under proven shares is a per-item error in
+  `PlaintextResult.Err`; the other plaintexts are returned.
 - An empty decoded batch is valid as an ownership object but cannot produce a
   `BatchPlan`.
 
@@ -370,8 +396,8 @@ Implementation-specific adaptations and deviations are:
 `be/cluster_test.go` covers:
 
 - lower-level message recovery and proof mutation rejection;
-- hybrid round trips and arbitrary valid threshold subsets;
-- wrong/invalid extra candidates;
+- hybrid round trips and arbitrary threshold sets of proven shares;
+- wrong/invalid extra shares and per-item payload failures;
 - canonical serialization and decode/plan equivalence;
 - capsule/payload substitution rejection;
 - oversized, unsupported-version, trailing, malformed point/scalar, nonce, and
@@ -380,9 +406,11 @@ Implementation-specific adaptations and deviations are:
 - deterministic planning, repeated-index separation, collision fallback,
   preserved golden memberships, and varied frequency properties;
 - threshold and metadata enforcement; and
-- operator/share-index binding, deterministic bounded subset recovery, cap
-  exhaustion, and the n10/t7 three-invalid-share 165-attempt path; and
+- operator/share-index binding, and the n10/t7 case with three wrong shares; and
 - canonical/malformed decoder fuzz seeds.
+
+`be/share_proof_test.go` covers proof round trips, wrong points, proofs reused
+across batch/sub-batch/operator, verification-key checks, and admission.
 
 `elgamal/elgamal_test.go` covers threshold ElGamal. The inherited root benchmark
 file covers normal and optimization comparison surfaces; cluster benchmarks
@@ -408,10 +436,6 @@ evidence; exact summaries are owned by [TESTING.md](../../bte/btd-impl-main/TEST
   explicitly marked insecure for real setup.
 - Setup and threshold shares still come from one trusted generator rather than
   an auditable MPC ceremony and DKG.
-- Decryption shares have no public correctness proof or attribution mechanism.
-- Combination uses a deterministic per-sub-batch attempt cap. This bounds work
-  but can fail closed before finding a later valid subset when configured below
-  the required combination count.
 - Public mutable plans and shares receive only partial defensive validation;
   generic callers must respect constructor invariants.
 - There is no DKG, proactive resharing, committee rotation, secure deletion,

@@ -676,7 +676,8 @@ Run `go test ./...` from `bloc-node`.
 - Placeholders are not checked against Ethereum state. An account may be empty, or
   its maximum fee may be below the base fee, and then its placeholder could not be
   charged. Until such a check exists, garbage from empty accounts is free, and
-  only the list quota limits a corrupt operator. Dropped items are not refilled.
+  only the list quota limits a corrupt operator. Decision 0043 describes the
+  missing check. Dropped items are not refilled.
 - The penalty contract is designed but not built, the decrypted transaction's
   sender and nonce are not compared with its placeholder, and unused reserved gas
   is not charged.

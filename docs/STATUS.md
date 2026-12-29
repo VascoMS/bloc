@@ -852,8 +852,8 @@ release-candidate configuration contract are defined in
   claims will be restricted to the exercised schedules and fault model.
 - The CRS retains inherited insecure diagonal elements and a trusted generator
   creates all shares; secure setup and DKG are future work.
-- The accepted issue #39 evidence predates share proofs. On the local branch one
-  corrupt operator can no longer stall decryption or take more than its equal
+- The accepted issue #39 evidence predates share proofs. On the branch of
+  pull request 48, one corrupt operator can no longer stall decryption or take more than its equal
   list quota of a batch, and every list entry is a signed placeholder that carries
   a penalty. The penalty contract and the account-balance check do not exist, so
   garbage from empty accounts is still free. There is no slot deadline.
@@ -866,9 +866,9 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Review and integrate the local branches
-   `codex/combine-failure-and-parallel-shares` (decisions 0039 and 0040) and
-   `codex/operator-share-cap`, which builds on it (decisions 0041 and 0042, issue #47). `main` now
+1. Review and merge [pull request 48](https://github.com/VascoMS/bloc/pull/48),
+   which holds the review fixes, share proofs, list quotas, and signed
+   placeholders (decisions 0039 to 0042, issue #47). `main` now
    contains the issue #39 implementation through `14af232`. The branch changes
    runtime behavior after frozen source `b718bed`, so the accepted 12-cell gate
    remains the baseline before this change. One n10/B512 three-region arm of

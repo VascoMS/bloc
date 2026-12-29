@@ -397,6 +397,28 @@ descriptive evidence for one cell with honest operators. The two arms ran on
 different days, the net change does not isolate the cost of share proofs, and the
 rows must not be pooled or used for p99.
 
+On 2026-12-29 the same arm shape ran from source
+`8332a038cbb2dba030f16f8540558521982afa40`, which adds list quotas and signed
+placeholders (decisions 0041 and 0042). CRS, secrets, and plaintext corpus were
+unchanged; the corpus was encrypted again as `bloc-encrypted-corpus-v2`. Images were
+BLOC `sha256:3b134369d300b41ed6557cb60707ae5ac054e3ef3d715ac612515d9bdfe8735c` and
+mempool `sha256:47a6aa9ba81b262db108abf0d27fe8a607046042d2a2ba5b58b199d856585aa2`.
+All 30 measured attempts were successful, consistent, and deadline-met, with 512
+selected transactions, no kept placeholders, and the same transaction set as the
+2026-12-28 arm in a first-slot check. Total-slot p50/p95 was `2101.92/2186.24 ms`,
+against `2001.85/2111.13 ms`. Mean proposal preparation rose from `31.69` to
+`64.43 ms` (placeholder signing in the mock mempool plus the node's own checks),
+merge from `4.58` to `20.51 ms` (sender recovery), and ACS from `775.94` to
+`807.76 ms`, with 5% more ACS bytes; ACS time also varies between runs. Combine was
+unchanged. Selected gas rose from 16.0 to 39.7 million, because every entry reserves
+at least its placeholder's own gas. Phase and cleanup validators passed, and an
+independent authenticated audit found nothing left. The raw root is
+`results/ec2/bloc-ec2-placeholders-tr-n10-b512-2xl-w8-g1/` (449 files, checksum
+manifest SHA-256
+`7dd91672734170b67fa7696118b9481f162cec96f77c0e3dffd3c09ed6a15c5f`); the ignored
+comparison is in `results/analysis/placeholders-aws-20261229/`. The same limits
+apply: one cell, honest operators, different days, no pooling, and no p99.
+
 Issue #37 separately authorizes a preliminary n7/t5 B=512 three-region C8i
 matched-worker comparison using `2/2` and `4/4`. Each arm retains five
 warmups, 30 measured slots in three balanced blocks, trace-off

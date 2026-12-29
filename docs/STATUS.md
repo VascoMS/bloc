@@ -852,11 +852,13 @@ release-candidate configuration contract are defined in
   claims will be restricted to the exercised schedules and fault model.
 - The CRS retains inherited insecure diagonal elements and a trusted generator
   creates all shares; secure setup and DKG are future work.
-- The accepted issue #39 evidence predates share proofs. On the branch of
+- The accepted issue #39 evidence predates share proofs. Since
   pull request 48, one corrupt operator can no longer stall decryption or take
   more than its equal list quota of a batch, and every list entry is a signed
-  placeholder that carries a penalty. The penalty contract and the account-balance check do not exist, so
-  garbage from empty accounts is still free. There is no slot deadline.
+  placeholder that carries a penalty. The penalty contract and the
+  account-balance check do not exist, so garbage from empty accounts is still free. The penalty also has no fixed
+  minimum, so garbage would stay cheap while fees are low (decision 0044, not
+  built). There is no slot deadline.
 - The current prototype assigns BTE puncture indexes from local/corpus
   position. This coordinated model is retained for the thesis metrics;
   paper-aligned independent index sampling and collision-distribution evidence
@@ -866,12 +868,11 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Review and merge [pull request 48](https://github.com/VascoMS/bloc/pull/48),
-   which holds the review fixes, share proofs, list quotas, and signed
-   placeholders (decisions 0039 to 0042, issue #47). `main` now
-   contains the issue #39 implementation through `14af232`. The branch changes
-   runtime behavior after frozen source `b718bed`, so the accepted 12-cell gate
-   remains the baseline before this change. One n10/B512 three-region arm of
+1. Decide whether to run the other 11 cells of the matrix on current `main`.
+   [Pull request 48](https://github.com/VascoMS/bloc/pull/48) brought the
+   review fixes, share proofs, list quotas, and signed placeholders (decisions
+   0039 to 0042, issue #47) into `main`. It changes runtime
+   behavior after frozen source `b718bed`, so the accepted 12-cell gate remains the baseline before this change. One n10/B512 three-region arm of
    source `eb7be30` passed 30/30 on 2026-12-28 with total-slot p50 `2001.85 ms`
    (October: `2301.66 ms`). The same arm from source `8332a03`, with list quotas and
    signed placeholders, passed 30/30 on 2026-12-29 with p50 `2101.92 ms`. The other

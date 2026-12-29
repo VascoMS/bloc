@@ -13,7 +13,7 @@ import (
 func bindEncryptedCorpus(args []string) error {
 	fs := flag.NewFlagSet("bind-encrypted-corpus", flag.ContinueOnError)
 	configPath := fs.String("config", "", "existing bloc-cluster-v3 config")
-	corpusPath := fs.String("corpus", "", "verified bloc-encrypted-corpus-v1 artifact")
+	corpusPath := fs.String("corpus", "", "verified bloc-encrypted-corpus-v2 artifact")
 	mempoolURL := fs.String("mempool-url", "", "static mempool-il base URL")
 	remoteEvalPath := fs.String("remote-eval", "", "optional remote evaluator config to bind to the same corpus")
 	if err := fs.Parse(args); err != nil {

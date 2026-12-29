@@ -262,7 +262,7 @@ func TestAdmitBatchDropsBadCiphertextsAndMatchesAnHonestPlan(t *testing.T) {
 	want := [][]byte{encoded[0], encoded[2], encoded[4]}
 
 	for _, workers := range []int{1, 4} {
-		admitted, rejected, stats, err := cluster.AdmitBatchBounded(encoded, DecodeOptions{MaxWorkers: workers})
+		admitted, rejected, stats, err := cluster.AdmitBatchBounded(encoded, nil, DecodeOptions{MaxWorkers: workers})
 		require.NoError(t, err)
 		require.Equal(t, workers, stats.ConfiguredWorkers)
 		require.Equal(t, 3, admitted.Len())
@@ -283,14 +283,48 @@ func TestAdmitBatchDropsBadCiphertextsAndMatchesAnHonestPlan(t *testing.T) {
 
 func TestAdmitBatchHandlesNothingValidAndOversize(t *testing.T) {
 	cluster := newTestCluster(t, 8, 4, 3)
-	admitted, rejected, _, err := cluster.AdmitBatchBounded([][]byte{nil, []byte("x")}, DecodeOptions{MaxWorkers: 2})
+	admitted, rejected, _, err := cluster.AdmitBatchBounded([][]byte{nil, []byte("x")}, nil, DecodeOptions{MaxWorkers: 2})
 	require.NoError(t, err)
 	require.Zero(t, admitted.Len())
 	require.Error(t, rejected[0])
 	require.Error(t, rejected[1])
 
-	_, _, _, err = cluster.AdmitBatchBounded(make([][]byte, 9), DecodeOptions{})
+	_, _, _, err = cluster.AdmitBatchBounded(make([][]byte, 9), nil, DecodeOptions{})
 	require.ErrorContains(t, err, "exceeds BMax")
-	_, _, _, err = cluster.AdmitBatchBounded(nil, DecodeOptions{MaxWorkers: -1})
+	_, _, _, err = cluster.AdmitBatchBounded(nil, nil, DecodeOptions{MaxWorkers: -1})
 	require.Error(t, err)
+}
+
+// A copier can wrap somebody else's ciphertext in its own transaction. The proof
+// names the original sender, so the copy must be dropped before decryption.
+func TestAdmitBatchDropsCiphertextsCopiedFromAnotherSender(t *testing.T) {
+	cluster := newTestCluster(t, 8, 4, 3)
+	alice, mallory := []byte("alice"), []byte("mallory")
+	encode := func(context []byte) []byte {
+		t.Helper()
+		ciphertext, err := cluster.EncryptTxFor([]byte("swap"), 0, context)
+		require.NoError(t, err)
+		encoded, err := ciphertext.MarshalBinary()
+		require.NoError(t, err)
+		return encoded
+	}
+	bound, unbound := encode(alice), encode(nil)
+
+	admitted, rejected, _, err := cluster.AdmitBatchBounded(
+		[][]byte{bound, bound, bound, unbound, unbound},
+		[][]byte{alice, mallory, nil, nil, mallory}, DecodeOptions{})
+	require.NoError(t, err)
+	require.Equal(t, 2, admitted.Len())
+	for i, copied := range []bool{false, true, true, false, true} {
+		require.Equal(t, copied, rejected[i] != nil, "ciphertext %d: %v", i, rejected[i])
+	}
+
+	plan, err := cluster.PlanDecodedBatch(admitted)
+	require.NoError(t, err)
+	results, err := cluster.CombineShares(plan, allShares(t, cluster, plan, 0, 1, 2))
+	require.NoError(t, err)
+	requireParallelPlaintexts(t, results, [][]byte{[]byte("swap"), []byte("swap")})
+
+	_, _, _, err = cluster.AdmitBatchBounded([][]byte{bound}, [][]byte{}, DecodeOptions{})
+	require.ErrorContains(t, err, "contexts")
 }

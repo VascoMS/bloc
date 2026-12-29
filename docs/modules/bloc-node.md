@@ -103,23 +103,22 @@ cannot be replaced through this API.
 ### Direct submissions
 
 `handleSubmitTx` serializes submission/encryption with `inputMu` and accepts
-requests only in `prepared` phase. JSON requests provide raw hex plus gas, fee,
-sender, nonce, and kind metadata. A non-JSON body is treated directly as raw
-bytes. Fee must be a nonnegative decimal; zero gas uses the configured default.
+requests only in `prepared` phase. JSON requests provide raw hex plus optional
+gas and maximum fee. A non-JSON body is treated directly as raw bytes. Fee must
+be a nonnegative decimal; zero gas uses the gas limit of the raw transaction, or
+the configured default when the bytes are not an Ethereum transaction.
 
-The puncture index is `len(pending) % BMax`. The node calls:
+The node then stands in for the user's wallet. It derives a demo account from the
+raw bytes, encrypts with puncture index `len(pending) % BMax`, and signs a
+placeholder for the active slot:
 
 ```text
-EncryptTx(raw, index, clusterID, activeSlot)
+EncryptTxFor(raw, index, account address)
 ```
 
-It serializes the ciphertext, assigns SHA-256 of those bytes as placeholder
-hash, and stores ordering metadata. Ciphertext encryption is randomized, so
-resubmitting identical raw bytes normally creates a distinct ciphertext hash.
-
-Direct input is a prototype path: raw non-JSON bytes are not parsed as Ethereum
-transactions before encryption. Ethereum syntax and sender recovery happen
-only after decryption.
+Resubmitting the same raw bytes maps to the same account and is ignored. The
+placeholder format and its checks are described in
+[Signed placeholders](#signed-placeholders).
 
 ### Mempool HTTP provider
 
@@ -130,11 +129,8 @@ only after decryption.
 ```
 
 The response body is capped at 8 MiB. Records explicitly marked non-placeholder
-are ignored. Payload precedence is `encrypted_payload_hex`, then legacy
-`ciphertext_hex`, then `placeholder_envelope_hex`. The first two are strict hex;
-the legacy field permits the older raw fallback. The sidecar recomputes
-SHA-256 of extracted ciphertext bytes and does not trust the service's
-transaction or list hash as a BLOC protocol identity.
+are ignored. The node reads only `signed_placeholder_hex` and does not trust the
+service's other fields as protocol input.
 
 Each node uses its own `http.Client` with `Timeout` derived from
 `provider.mempool_timeout_ms`. Generated and old compatible configs default to
@@ -151,9 +147,34 @@ Both providers produce:
 InclusionList {
   slot = active slot
   operator_id = local operator
-  items = encrypted placeholders
+  items = signed placeholders (raw Ethereum transaction bytes)
 }
 ```
+
+Before proposing, the node drops entries that fail the placeholder checks and
+logs `placeholder_rejected`, because other nodes would charge its list for them.
+With `require_exact_count` set, an invalid entry fails the proposal instead.
+
+### Signed placeholders
+
+`internal/app/placeholder` parses and signs the only accepted format: an EIP-1559
+transaction on chain 1337 to the stand-in penalty address `0x…b10c0001`, without
+an access list, whose calldata is:
+
+```text
+"phld" | target slot (32) | target tx hash (32) | target gas (32) | ciphertext
+```
+
+`Parse` requires the active slot, a nonempty ciphertext, a gas limit that covers
+the calldata floor (`21,000 + 10` per token), a tip no higher than the fee, and a
+value of at least `reserved gas * max fee`. **Reserved gas** is the larger of the
+target gas and the placeholder's own gas limit, because either transaction may end
+up in the block. A placeholder for a small transaction therefore reserves more
+than that transaction needs (about 73,000 gas for a 256-byte one).
+
+A changed signed field usually does not make the signature invalid. It makes the
+copy look signed by some other, random account. Such copies are rejected by the
+ciphertext binding below, not by the signature.
 
 The local diagnostic hash is canonical JSON over slot, operator, and items with
 the hash field excluded. `EncodeList` transmits only the structured protobuf
@@ -291,53 +312,46 @@ depend on this ordering or on the order in which ACS returns the lists.
 
 ### 3. Deterministic merge
 
-`Merge` validates each entry of every accepted list:
+`Merge` parses each distinct entry of every accepted list with the checks in
+[Signed placeholders](#signed-placeholders) and ignores entries that fail. Gas,
+fee, nonce, and ciphertext all come from the signed bytes. Within one list, the
+first copy of an entry counts.
 
-- ciphertext is nonempty;
-- gas is nonzero;
-- effective fee is a nonnegative decimal;
-- an absent claimed hash is filled from SHA-256(ciphertext); otherwise it must
-  equal that digest after lowercase/`0x` normalization;
-- sender is lowercased and empty kind/fee receive defaults.
-
-An exactly repeated placeholder with the same claimed hash, ciphertext, and
-metadata uses the prior-validation fast path. Copies of one ciphertext with
-different metadata are separate candidates, each tied only to the lists that
-sent that version. Within one list, the first valid entry for a ciphertext
-counts.
-
-Candidates sort by fee descending, sender ascending, nonce ascending, and
-ciphertext hash ascending. Versions of one ciphertext that still tie sort by gas,
-kind, and written fee.
+Candidates sort by maximum fee descending, then by signed bytes. Senders are
+recovered in that order, in parallel batches of 64 using
+`limits.max_decode_workers`.
 
 **List quota.** With `m` accepted lists, each list may use at most
 `ceil(maxTxs / m)` places, where `maxTxs = min(configured cap, BMax)`, and, when
 a gas limit is set, `ceil(maxGas / m)` gas. The scan visits candidates in order
 and, for each one:
 
-1. skips it if its ciphertext is already selected or it exceeds the remaining
-   total gas;
-2. among the lists that contain this version and can still fit it, charges the
-   list with the fewest used places; ties go to the first list in operator-ID
-   order, rotated to start at position `slot mod m`;
-3. skips it if no such list exists.
+1. skips it if its account already has a selected placeholder or it exceeds the
+   remaining total gas;
+2. among the lists that contain it and can still fit it, charges the list with
+   the fewest used places; ties go to the first list in operator-ID order,
+   rotated to start at position `slot mod m`;
+3. skips it if no such list exists;
+4. if its signature does not yield a sender, leaves it out but still charges that
+   list, so the entry wastes only its own list's quota.
 
 The scan stops at `maxTxs`. Unused quota is not lent to other lists, so batch
 size follows demand and a corrupt list cannot inflate a quiet batch beyond its
 quota. `m` counts usable lists only, including empty ones. The selected order,
-gas, skipped count (distinct ciphertexts not selected), and canonical
-`MergedSetHash` are protocol outputs.
+gas, skipped count, and canonical `MergedSetHash` are protocol outputs.
 
 ### 4. Canonical decode and deterministic plan
 
 The node passes selected canonical ciphertext bytes to:
 
 ```text
-AdmitBatchBounded(encoded, DecodeOptions{MaxWorkers: limits.max_decode_workers})
+AdmitBatchBounded(encoded, senders, DecodeOptions{MaxWorkers: limits.max_decode_workers})
 ```
 
 Any selected structural, version, index, AEAD-shape, curve, or trailing
-byte error, or a wrong capsule validity proof, drops that ciphertext. The merged
+byte error, or a capsule proof that is wrong or was made for another sender,
+drops that ciphertext and records its placeholder as kept with reason
+`invalid_encryption`. The merged
 set is rebuilt without the dropped items, so hashes, gas, and results stay
 aligned, and skipped candidates are not pulled in to refill it. Omission defaults
 to one worker; an explicit count must be `1..64`. Parallel parsing still commits
@@ -413,7 +427,8 @@ Worker completion order does not change original-position output or the lowest
 reported failing sub-batch.
 
 A ciphertext whose proof is valid but whose payload does not open is discarded:
-its position holds an `ERROR:` entry and `undecryptable_ciphertexts` counts it.
+its position holds an `ERROR:` entry, `undecryptable_ciphertexts` counts it, and
+its placeholder is kept with reason `undecryptable`.
 This is safe because the shares are proven, so the key is right and every correct
 node discards the same item. An error from the combine itself is terminal with
 reason `combine`.
@@ -441,16 +456,20 @@ item the node records raw hex and SHA-256, then parses a signed Ethereum
 transaction with go-ethereum, requires a nonzero chain ID, and recovers the
 sender.
 
-If Ethereum parsing fails, the current code replaces that entry's displayed
-plaintext with an `ERROR:invalid ethereum transaction` string but still
-publishes a completed slot result. It does not retain a placeholder, refill the
-batch, fail the slot, or ask an execution client to validate stateful semantics.
-This is a protocol-completeness limitation, distinct from dropping malformed
-ciphertexts before planning.
+The transaction must have the hash and gas limit its placeholder promised. If it
+does not parse or match, its entry holds an `ERROR:` string and its placeholder is
+kept with reason `transaction_mismatch`. The slot still completes, and the batch
+is not refilled.
+
+`kept_placeholders` lists every placeholder that no transaction replaced, with its
+account, penalty in wei, and reason. This only records the outcome: there is no
+penalty contract, block, or execution client. The decrypted transaction's sender
+and nonce are not compared with the placeholder's, because the prototype's test
+transactions and mock placeholders are signed by different accounts.
 
 The final `MaterializedTransactionSet` records slot, agreed/merged identities,
-selected gas, encrypted hashes, plaintext hashes/hex, and parsed Ethereum
-summaries. `Result` adds node ID, `BatchID`, ciphertext count, total latency,
+selected gas, placeholder hashes, kept placeholders, plaintext hashes/hex, and
+parsed Ethereum summaries. `Result` adds node ID, `BatchID`, ciphertext count, total latency,
 and the finalized metrics snapshot.
 
 ## Opt-In ACS Diagnostic Evidence
@@ -608,13 +627,14 @@ Current `bloc-node` tests cover:
 - v2 public/secret config separation, legacy rejection, CRS loading, operator
   binding, peer-key derivation, and libp2p-only enforcement;
 - protobuf round trips for every ACS/share payload and inclusion lists;
-- deterministic merge, bounds, invalid candidates, duplicates, conflicting
-  copies, and empty selection;
+- placeholder format, checks, and a signed vector shared with `mempool-il`;
+- deterministic merge, bounds, invalid candidates, duplicates, one placeholder per
+  account, and empty selection;
 - list quotas (`inclusion/merge_quota_test.go`): fee flooding with the maximum
-  number of corrupt operators at n=4/7/10, gas hogging, false copies, quiet
+  number of corrupt operators at n=4/7/10, gas hogging, unsigned entries, quiet
   batches, charging and slot ties, and independence from list order;
 - accepted-list slot/proposer checks and wrong `SlotOutput` slot rejection;
-- mempool encrypted-payload adaptation and malformed payload rejection;
+- mempool signed-placeholder adaptation and rejection of invalid ones;
 - strictly increasing completed-slot replacement, stale-envelope metrics,
   in-flight-send drain, and serialized ACS stepping;
 - slot-status ACS diagnostics;
@@ -622,7 +642,8 @@ Current `bloc-node` tests cover:
   retention bounds, conflicting-duplicate rejection, and successful-result
   finality;
 - one corrupt operator (`byzantine_test.go`): withheld, wrong, and early shares,
-  unusable lists, malformed ciphertexts, payloads that do not open, and a list
+  unusable lists, malformed or copied ciphertexts, payloads that do not open or
+  hide another transaction, and a list
   that floods the batch with high-fee garbage;
 - deterministic signed Ethereum test transactions;
 - authenticated envelope/share sender validation, complete transport writes,
@@ -643,8 +664,7 @@ failure/success-before-start ordering, synchronous start failure routing,
 legacy `eval-local` failure rows, and failure exclusion from latency summaries.
 Provider coverage includes success, ordinary HTTP errors, caller cancellation,
 blocking-server timeout, invalid bounds, and old-config defaulting.
-It does not yet exercise an oversized malicious remote stream end-to-end or
-cover a deterministic invalid-Ethereum fallback.
+It does not yet exercise an oversized malicious remote stream end-to-end.
 
 Run `go test ./...` from `bloc-node`.
 
@@ -653,9 +673,13 @@ Run `go test ./...` from `bloc-node`.
 - Setup and operator secrets still originate at one trusted generator; this is
   isolation for the prototype deployment, not DKG or hardened key custody.
 - The public CRS still includes inherited insecure diagonal elements.
-- Fees and gas are self-declared. A corrupt operator can still waste its own list
-  quota on garbage, and dropped items are not refilled. Users who flood honest
-  operators' lists are not limited.
+- Placeholders are not checked against Ethereum state. An account may be empty, or
+  its maximum fee may be below the base fee, and then its placeholder could not be
+  charged. Until such a check exists, garbage from empty accounts is free, and
+  only the list quota limits a corrupt operator. Dropped items are not refilled.
+- The penalty contract is designed but not built, the decrypted transaction's
+  sender and nonce are not compared with its placeholder, and unused reserved gas
+  is not charged.
 - An entry that claims more gas than one list quota is never selected, and an
   operator that alone holds many entries can place only its quota per slot.
 - There is no slot deadline. A slot still waits if ACS does not decide or fewer

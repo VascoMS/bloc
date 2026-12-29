@@ -5,18 +5,24 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"math/big"
+	"fmt"
+	"runtime"
+	"slices"
 	"sort"
-	"strings"
+	"sync"
+	"sync/atomic"
+
+	"bloc-node/internal/app/placeholder"
+	"github.com/ethereum/go-ethereum/common"
 )
 
 // HashInclusionList returns the stable identity of an inclusion-list proposal.
 // The Hash field is excluded so nodes can recompute and verify list identity.
 func HashInclusionList(list InclusionList) string {
 	type canonical struct {
-		Slot       uint64                 `json:"slot"`
-		OperatorID uint64                 `json:"operator_id"`
-		Items      []EncryptedPlaceholder `json:"items"`
+		Slot       uint64   `json:"slot"`
+		OperatorID uint64   `json:"operator_id"`
+		Items      [][]byte `json:"items"`
 	}
 	data, _ := json.Marshal(canonical{Slot: list.Slot, OperatorID: list.OperatorID, Items: list.Items})
 	return hashHex(data)
@@ -47,98 +53,156 @@ func NewAgreedSet(slot uint64, lists []InclusionList) AgreedInclusionSet {
 	return AgreedInclusionSet{Slot: slot, Lists: canonicalLists, Hash: hashHex(data), TotalItems: total}
 }
 
+// senderBatch is how many senders are recovered together, ahead of the selection.
+const senderBatch = 64
+
 // Merge selects the encrypted set to decrypt from the accepted lists. It visits
-// entries by descending claimed fee, and gives every list an equal quota
-// of the places and gas, so no operator can fill the batch with entries whose
-// fee and gas cannot be verified yet. Unused quota stays unused.
+// valid placeholders by descending maximum fee, takes at most one per account,
+// and gives every list an equal quota of the places and gas, so no operator can
+// fill the batch. Unused quota stays unused.
 //
-// The result depends only on the slot, the lists, and the configured limits,
-// and not on the order of the lists.
-func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax int) MergedEncryptedSet {
+// The result depends only on the slot, the lists, and the configured limits, and
+// not on the order of the lists or the number of workers.
+func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax, workers int) MergedEncryptedSet {
 	maxTxs := EffectiveMaxDecryptedTxs(blockspace, bmax)
-	candidates, unique := collectCandidates(slot, lists)
+	candidates := collectCandidates(slot, lists)
 	quotas := newListQuotas(len(lists), maxTxs, blockspace.MaxDecryptedGas)
 
-	selected := make([]EncryptedPlaceholder, 0, minInt(maxTxs, unique))
-	taken := make(map[string]bool, minInt(maxTxs, unique))
+	selected := make([]SelectedPlaceholder, 0, min(maxTxs, len(candidates)))
+	accounts := make(map[common.Address]bool, cap(selected))
 	var selectedGas uint64
-	for _, candidate := range candidates {
-		item := candidate.item
+	fits := func(candidate *mergeCandidate) bool {
+		gas := candidate.item.Gas
+		return (blockspace.MaxDecryptedGas == 0 || gas <= blockspace.MaxDecryptedGas-selectedGas) && quotas.find(candidate.lists, gas) >= 0
+	}
+	for i := range candidates {
+		candidate := &candidates[i]
 		if len(selected) >= maxTxs {
 			break
 		}
-		if taken[item.Hash] {
+		if !fits(candidate) {
 			continue
 		}
-		if blockspace.MaxDecryptedGas > 0 && item.Gas > blockspace.MaxDecryptedGas-selectedGas {
+		if !candidate.recovered {
+			recoverSenders(candidates[i:], min(senderBatch, maxTxs-len(selected)), workers, fits)
+		}
+		if candidate.err == nil && accounts[candidate.from] {
 			continue
 		}
-		if !quotas.charge(candidate.lists, item.Gas) {
+		// Honest operators never list an entry without a valid signature, so it
+		// uses up a place of the list that offered it.
+		quotas.charge(candidate.lists, candidate.item.Gas)
+		if candidate.err != nil {
 			continue
 		}
-		taken[item.Hash] = true
-		selected = append(selected, item)
-		selectedGas += item.Gas
+		accounts[candidate.from] = true
+		selected = append(selected, SelectedPlaceholder{Placeholder: candidate.item, Hash: candidate.item.Hash().Hex(), From: candidate.from})
+		selectedGas += candidate.item.Gas
 	}
 	merged := MergedEncryptedSet{
 		Slot:         slot,
 		Items:        selected,
 		SelectedGas:  selectedGas,
-		SkippedItems: unique - len(selected),
+		SkippedItems: len(candidates) - len(selected),
 	}
 	merged.Hash = hashMergedSet(merged)
 	return merged
 }
 
-// collectCandidates returns the valid entries in selection order, with the lists
-// that contain each one, and the number of distinct ciphertexts. Copies of one
-// ciphertext with different metadata are separate candidates. A list offers each
-// ciphertext once, through its first valid entry.
-func collectCandidates(slot uint64, lists []InclusionList) ([]mergeCandidate, int) {
-	var candidates []mergeCandidate
-	versions := make(map[string][]int)
-	for position, list := range rotateLists(slot, lists) {
-		for _, item := range list.Items {
-			claimedHash := strings.TrimPrefix(strings.ToLower(item.Hash), "0x")
-			index := findVersion(candidates, versions[claimedHash], func(known mergeCandidate) bool {
-				return placeholdersEqual(known.raw, item)
-			})
-			if index < 0 {
-				normalized, fee, ok := normalizePlaceholder(item)
-				if !ok {
-					continue
-				}
-				claimedHash = normalized.Hash
-				index = findVersion(candidates, versions[claimedHash], func(known mergeCandidate) bool {
-					return placeholdersEqual(known.item, normalized)
-				})
-				if index < 0 {
-					index = len(candidates)
-					candidates = append(candidates, mergeCandidate{item: normalized, raw: item, fee: fee})
-				}
-			}
-			if offered := findVersion(candidates, versions[claimedHash], func(known mergeCandidate) bool {
-				return len(known.lists) > 0 && known.lists[len(known.lists)-1] == position
-			}); offered >= 0 {
-				continue
-			}
-			if len(candidates[index].lists) == 0 {
-				versions[claimedHash] = append(versions[claimedHash], index)
-			}
-			candidates[index].lists = append(candidates[index].lists, position)
+// KeepValid returns the placeholders an honest operator may list for the slot,
+// at most one per account, and a reason for every other one.
+func KeepValid(slot uint64, items [][]byte, workers int) ([][]byte, []error) {
+	candidates := make([]mergeCandidate, len(items))
+	for i, signed := range items {
+		candidates[i].item, candidates[i].err = placeholder.Parse(signed, slot)
+		candidates[i].recovered = candidates[i].err != nil
+	}
+	recoverSenders(candidates, len(candidates), workers, func(*mergeCandidate) bool { return true })
+	valid := make([][]byte, 0, len(items))
+	accounts := make(map[common.Address]bool, len(items))
+	var rejected []error
+	for i, candidate := range candidates {
+		switch {
+		case candidate.err != nil:
+			rejected = append(rejected, fmt.Errorf("placeholder %d: %w", i, candidate.err))
+		case accounts[candidate.from]:
+			rejected = append(rejected, fmt.Errorf("placeholder %d: account %s already has one in this list", i, candidate.from))
+		default:
+			accounts[candidate.from] = true
+			valid = append(valid, items[i])
 		}
 	}
-	sortCandidates(candidates)
-	return candidates, len(versions)
+	return valid, rejected
 }
 
-func findVersion(candidates []mergeCandidate, indexes []int, match func(mergeCandidate) bool) int {
-	for _, index := range indexes {
-		if match(candidates[index]) {
-			return index
+// mergeCandidate is one distinct placeholder and the lists that contain it, in
+// rotated order.
+type mergeCandidate struct {
+	item  placeholder.Placeholder
+	lists []int
+
+	recovered bool
+	from      common.Address
+	err       error
+}
+
+// recoverSenders recovers up to limit senders in parallel, for the first
+// candidates that still need it and pass the filter.
+func recoverSenders(candidates []mergeCandidate, limit, workers int, filter func(*mergeCandidate) bool) {
+	pending := make([]*mergeCandidate, 0, limit)
+	for i := range candidates {
+		if len(pending) == limit {
+			break
+		}
+		if candidate := &candidates[i]; !candidate.recovered && filter(candidate) {
+			pending = append(pending, candidate)
 		}
 	}
-	return -1
+	var next atomic.Int64
+	var running sync.WaitGroup
+	for range min(max(1, workers), len(pending), runtime.GOMAXPROCS(0)) {
+		running.Go(func() {
+			for i := int(next.Add(1) - 1); i < len(pending); i = int(next.Add(1) - 1) {
+				pending[i].from, pending[i].err = pending[i].item.Sender()
+				pending[i].recovered = true
+			}
+		})
+	}
+	running.Wait()
+}
+
+// collectCandidates returns the distinct well-formed placeholders in selection
+// order: by descending maximum fee, then by their signed bytes.
+func collectCandidates(slot uint64, lists []InclusionList) []mergeCandidate {
+	var candidates []mergeCandidate
+	known := make(map[string]int)
+	for position, list := range rotateLists(slot, lists) {
+		for _, signed := range list.Items {
+			index, seen := known[string(signed)]
+			if !seen {
+				index = -1
+				if item, err := placeholder.Parse(signed, slot); err == nil {
+					index = len(candidates)
+					candidates = append(candidates, mergeCandidate{item: item})
+				}
+				known[string(signed)] = index
+			}
+			if index < 0 {
+				continue
+			}
+			candidate := &candidates[index]
+			if len(candidate.lists) == 0 || candidate.lists[len(candidate.lists)-1] != position {
+				candidate.lists = append(candidate.lists, position)
+			}
+		}
+	}
+	slices.SortFunc(candidates, func(left, right mergeCandidate) int {
+		if order := right.item.FeePerGas.Cmp(left.item.FeePerGas); order != 0 {
+			return order
+		}
+		return bytes.Compare(left.item.SignedTx, right.item.SignedTx)
+	})
+	return candidates
 }
 
 // rotateLists orders lists by operator and starts at a different one each slot,
@@ -174,9 +238,9 @@ func newListQuotas(lists, maxTxs int, maxGas uint64) *listQuotas {
 	return quotas
 }
 
-// charge counts one entry against the list with the most free places among those
-// that contain it and can still fit it. It reports false when none can.
-func (s *listQuotas) charge(lists []int, gas uint64) bool {
+// find returns the list with the most free places among those that contain an
+// entry and can still fit it, or -1 when none can.
+func (s *listQuotas) find(lists []int, gas uint64) int {
 	best := -1
 	for _, list := range lists {
 		if s.places[list] >= s.maxPlaces || (s.gasLimited && gas > s.maxGas-s.gas[list]) {
@@ -186,18 +250,20 @@ func (s *listQuotas) charge(lists []int, gas uint64) bool {
 			best = list
 		}
 	}
-	if best < 0 {
-		return false
-	}
-	s.places[best]++
-	s.gas[best] += gas
-	return true
+	return best
+}
+
+// charge counts one entry that fits against the list chosen by find.
+func (s *listQuotas) charge(lists []int, gas uint64) {
+	list := s.find(lists, gas)
+	s.places[list]++
+	s.gas[list] += gas
 }
 
 // Keep returns the set without the items for which keep reports false. Dropped
 // items count as skipped and are not replaced by lower-ranked candidates.
 func (m MergedEncryptedSet) Keep(keep func(index int) bool) MergedEncryptedSet {
-	kept := MergedEncryptedSet{Slot: m.Slot, Items: make([]EncryptedPlaceholder, 0, len(m.Items)), SkippedItems: m.SkippedItems}
+	kept := MergedEncryptedSet{Slot: m.Slot, Items: make([]SelectedPlaceholder, 0, len(m.Items)), SkippedItems: m.SkippedItems}
 	for i, item := range m.Items {
 		if !keep(i) {
 			kept.SkippedItems++
@@ -210,8 +276,9 @@ func (m MergedEncryptedSet) Keep(keep func(index int) bool) MergedEncryptedSet {
 	return kept
 }
 
-// EncryptedHashes extracts ciphertext identities for the materialized artifact.
-func EncryptedHashes(items []EncryptedPlaceholder) []string {
+// PlaceholderHashes extracts the selected Ethereum transaction hashes for the
+// materialized artifact.
+func PlaceholderHashes(items []SelectedPlaceholder) []string {
 	out := make([]string, len(items))
 	for i, item := range items {
 		out[i] = item.Hash
@@ -219,86 +286,15 @@ func EncryptedHashes(items []EncryptedPlaceholder) []string {
 	return out
 }
 
-// mergeCandidate is one version of an entry and the lists that contain it, in
-// rotated order. raw is the entry as first received, before normalization.
-type mergeCandidate struct {
-	item  EncryptedPlaceholder
-	raw   EncryptedPlaceholder
-	fee   *big.Int
-	lists []int
-}
-
-func normalizePlaceholder(item EncryptedPlaceholder) (EncryptedPlaceholder, *big.Int, bool) {
-	if len(item.Ciphertext) == 0 || item.Gas == 0 {
-		return EncryptedPlaceholder{}, nil, false
-	}
-	fee, ok := parseBigInt(item.EffectiveFeePerGasWei)
-	if !ok {
-		return EncryptedPlaceholder{}, nil, false
-	}
-	computedHash := hashHex(item.Ciphertext)
-	if item.Hash == "" {
-		item.Hash = computedHash
-	}
-	normalizedHash := strings.TrimPrefix(strings.ToLower(item.Hash), "0x")
-	if normalizedHash != computedHash {
-		return EncryptedPlaceholder{}, nil, false
-	}
-	item.Hash = normalizedHash
-	item.From = strings.ToLower(item.From)
-	if item.Kind == "" {
-		item.Kind = "placeholder"
-	}
-	if item.EffectiveFeePerGasWei == "" {
-		item.EffectiveFeePerGasWei = "0"
-	}
-	return item, fee, true
-}
-
-// sortCandidates defines a total order: versions of one ciphertext that tie on
-// fee, sender, and nonce still sort by gas, kind, and the written fee.
-func sortCandidates(candidates []mergeCandidate) {
-	sort.Slice(candidates, func(i, j int) bool {
-		if cmp := candidates[i].fee.Cmp(candidates[j].fee); cmp != 0 {
-			return cmp > 0
-		}
-		left, right := candidates[i].item, candidates[j].item
-		if left.From != right.From {
-			return left.From < right.From
-		}
-		if left.Nonce != right.Nonce {
-			return left.Nonce < right.Nonce
-		}
-		if left.Hash != right.Hash {
-			return left.Hash < right.Hash
-		}
-		if left.Gas != right.Gas {
-			return left.Gas < right.Gas
-		}
-		if left.Kind != right.Kind {
-			return left.Kind < right.Kind
-		}
-		return left.EffectiveFeePerGasWei < right.EffectiveFeePerGasWei
-	})
-}
-
-func placeholdersEqual(left, right EncryptedPlaceholder) bool {
-	return left.Hash == right.Hash &&
-		bytes.Equal(left.Ciphertext, right.Ciphertext) &&
-		left.Gas == right.Gas &&
-		left.EffectiveFeePerGasWei == right.EffectiveFeePerGasWei &&
-		left.From == right.From &&
-		left.Nonce == right.Nonce &&
-		left.Kind == right.Kind
-}
-
+// hashMergedSet identifies a selection. Each placeholder hash covers the whole
+// signed transaction.
 func hashMergedSet(merged MergedEncryptedSet) string {
 	type canonical struct {
-		Slot        uint64                 `json:"slot"`
-		Items       []EncryptedPlaceholder `json:"items"`
-		SelectedGas uint64                 `json:"selected_gas"`
+		Slot         uint64   `json:"slot"`
+		Placeholders []string `json:"placeholders"`
+		SelectedGas  uint64   `json:"selected_gas"`
 	}
-	data, _ := json.Marshal(canonical{Slot: merged.Slot, Items: merged.Items, SelectedGas: merged.SelectedGas})
+	data, _ := json.Marshal(canonical{Slot: merged.Slot, Placeholders: PlaceholderHashes(merged.Items), SelectedGas: merged.SelectedGas})
 	return hashHex(data)
 }
 
@@ -313,26 +309,7 @@ func EffectiveMaxDecryptedTxs(blockspace BlockspaceConfig, bmax int) int {
 	return blockspace.MaxDecryptedTxs
 }
 
-func parseBigInt(raw string) (*big.Int, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		raw = "0"
-	}
-	out, ok := new(big.Int).SetString(raw, 10)
-	if !ok || out.Sign() < 0 {
-		return nil, false
-	}
-	return out, true
-}
-
 func hashHex(data []byte) string {
 	h := sha256.Sum256(data)
 	return hex.EncodeToString(h[:])
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

@@ -1,13 +1,17 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"bloc-node/internal/app/inclusion"
 )
 
 func newMempoolProviderTestNode(serverURL string, timeout time.Duration) *Node {
@@ -23,10 +27,10 @@ func newMempoolProviderTestNode(serverURL string, timeout time.Duration) *Node {
 	}
 }
 
-func TestMempoolProviderConsumesEncryptedPayloadHex(t *testing.T) {
+func TestMempoolProviderConsumesSignedPlaceholders(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "application/json")
-		_, _ = w.Write([]byte(`{"items":[{"hash":"0xplaceholder","kind":"placeholder","encrypted_payload_hex":"0x010203","placeholder_envelope_hex":"0x70686c64","gas":21000,"effective_fee_per_gas_wei":"10","from":"0xabc","nonce":1}]}`))
+		_, _ = w.Write([]byte(`{"items":[{"hash":"0xplaceholder","kind":"placeholder","signed_placeholder_hex":"0x010203"},{"hash":"0xplain","kind":"plaintext"}]}`))
 	}))
 	defer server.Close()
 
@@ -38,8 +42,8 @@ func TestMempoolProviderConsumesEncryptedPayloadHex(t *testing.T) {
 	if len(list.Items) != 1 {
 		t.Fatalf("items = %d, want 1", len(list.Items))
 	}
-	if got := list.Items[0].Ciphertext; string(got) != string([]byte{0x01, 0x02, 0x03}) {
-		t.Fatalf("ciphertext = %x", got)
+	if got := list.Items[0]; string(got) != string([]byte{0x01, 0x02, 0x03}) {
+		t.Fatalf("signed placeholder = %x", got)
 	}
 }
 
@@ -53,7 +57,7 @@ func TestMempoolProviderRequestsLimitAndValidatesProvenance(t *testing.T) {
 		}
 		w.Header().Set("content-type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"schema_version":"bloc-encrypted-corpus-v1",
+			"schema_version":"bloc-encrypted-corpus-v2",
 			"ciphertext_wire_version":"bte-tx-v2",
 			"public_config_id":"public",
 			"plaintext_master_corpus_id":"plaintext",
@@ -63,7 +67,7 @@ func TestMempoolProviderRequestsLimitAndValidatesProvenance(t *testing.T) {
 			"requested_count":1,
 			"available_count":8,
 			"returned_count":1,
-			"items":[{"hash":"0xplaceholder","kind":"placeholder","encrypted_payload_hex":"0x010203","gas":21000,"effective_fee_per_gas_wei":"10","from":"0xabc","nonce":1}]
+			"items":[{"hash":"0xplaceholder","kind":"placeholder","signed_placeholder_hex":"0x010203"}]
 		}`))
 	}))
 	defer server.Close()
@@ -90,14 +94,14 @@ func TestMempoolProviderRejectsMismatchedCorpusIdentity(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"schema_version":"bloc-encrypted-corpus-v1",
+			"schema_version":"bloc-encrypted-corpus-v2",
 			"ciphertext_wire_version":"bte-tx-v2",
 			"public_config_id":"wrong",
 			"slot":9,
 			"requested_count":1,
 			"available_count":1,
 			"returned_count":1,
-			"items":[{"kind":"placeholder","encrypted_payload_hex":"0x01","gas":21000}]
+			"items":[{"kind":"placeholder","signed_placeholder_hex":"0x01"}]
 		}`))
 	}))
 	defer server.Close()
@@ -116,14 +120,14 @@ func TestMempoolProviderRejectsPublicConfigDifferentFromLoadedSetup(t *testing.T
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "application/json")
 		_, _ = w.Write([]byte(`{
-			"schema_version":"bloc-encrypted-corpus-v1",
+			"schema_version":"bloc-encrypted-corpus-v2",
 			"ciphertext_wire_version":"bte-tx-v2",
 			"public_config_id":"configured-but-not-loaded",
 			"slot":9,
 			"requested_count":1,
 			"available_count":1,
 			"returned_count":1,
-			"items":[{"kind":"placeholder","encrypted_payload_hex":"0x01","gas":21000}]
+			"items":[{"kind":"placeholder","signed_placeholder_hex":"0x01"}]
 		}`))
 	}))
 	defer server.Close()
@@ -138,10 +142,10 @@ func TestMempoolProviderRejectsPublicConfigDifferentFromLoadedSetup(t *testing.T
 	}
 }
 
-func TestMempoolProviderRejectsMalformedEncryptedPayloadHex(t *testing.T) {
+func TestMempoolProviderRejectsMalformedSignedPlaceholderHex(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "application/json")
-		_, _ = w.Write([]byte(`{"items":[{"kind":"placeholder","encrypted_payload_hex":"not-hex","gas":21000,"effective_fee_per_gas_wei":"10"}]}`))
+		_, _ = w.Write([]byte(`{"items":[{"kind":"placeholder","signed_placeholder_hex":"not-hex"}]}`))
 	}))
 	defer server.Close()
 
@@ -155,7 +159,7 @@ func TestMempoolProviderRejectsMalformedEncryptedPayloadHex(t *testing.T) {
 func TestMempoolProviderRejectsProposalBeyondBMax(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "application/json")
-		_, _ = w.Write([]byte(`{"items":[{"kind":"placeholder","encrypted_payload_hex":"01"},{"kind":"placeholder","encrypted_payload_hex":"02"}]}`))
+		_, _ = w.Write([]byte(`{"items":[{"kind":"placeholder","signed_placeholder_hex":"01"},{"kind":"placeholder","signed_placeholder_hex":"02"}]}`))
 	}))
 	defer server.Close()
 
@@ -165,6 +169,32 @@ func TestMempoolProviderRejectsProposalBeyondBMax(t *testing.T) {
 	_, err := node.buildInclusionList()
 	if err == nil || !strings.Contains(err.Error(), "BMax") {
 		t.Fatalf("error = %v, want provider BMax rejection", err)
+	}
+}
+
+// An operator checks the mempool's placeholders itself, because other nodes would
+// charge its list for an invalid one.
+func TestBuildInclusionListLeavesOutInvalidPlaceholders(t *testing.T) {
+	good, wrongSlot := testPlaceholder(t, 9, "alice", 30000, 1), testPlaceholder(t, 8, "bob", 30000, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"schema_version":"bloc-encrypted-corpus-v2","ciphertext_wire_version":"bte-tx-v2","slot":9,"available_count":3,"returned_count":3,
+			"items":[{"signed_placeholder_hex":"%x"},{"signed_placeholder_hex":"0x01"},{"signed_placeholder_hex":"%x"}]}`, wrongSlot, good)
+	}))
+	defer server.Close()
+
+	node := newMempoolProviderTestNode(server.URL, time.Second)
+	node.cfg.BMax = 4
+	node.cfg.Limits = defaultResourceLimits()
+	list, err := node.buildInclusionList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Items) != 1 || !bytes.Equal(list.Items[0], good) || list.Hash != inclusion.HashInclusionList(list) {
+		t.Fatalf("listed %d placeholders, want only the valid one", len(list.Items))
+	}
+	node.cfg.Provider.RequireExactCount = true
+	if _, err := node.buildInclusionList(); err == nil || !strings.Contains(err.Error(), "invalid placeholders") {
+		t.Fatalf("exact-count error = %v", err)
 	}
 }
 

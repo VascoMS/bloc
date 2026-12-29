@@ -45,9 +45,11 @@ func TestReplayPlaceholderSourceEncryptsCorpusTargets(t *testing.T) {
 	if item.TargetTxSizeBytes != len(rawTarget) {
 		t.Fatalf("target size = %d, want %d", item.TargetTxSizeBytes, len(rawTarget))
 	}
-	if item.Gas != item.Placeholder.RequestedGas {
-		t.Fatalf("gas = %d, want requested gas %d", item.Gas, item.Placeholder.RequestedGas)
+	// The entry reserves enough gas for the target and for the placeholder itself.
+	if want := max(item.Placeholder.RequestedGas, item.PlaceholderGasEstimate); item.Gas != want {
+		t.Fatalf("gas = %d, want reserved gas %d", item.Gas, want)
 	}
+	requireSignedPlaceholder(t, cluster, item, 7)
 	parsed, err := ParsePlaceholderCalldata(item.Input)
 	if err != nil {
 		t.Fatalf("parse generated placeholder calldata: %v", err)
@@ -56,7 +58,7 @@ func TestReplayPlaceholderSourceEncryptsCorpusTargets(t *testing.T) {
 		t.Fatalf("encrypted payload was not derived from placeholder calldata")
 	}
 
-	plaintext := decryptReplayPayload(t, cluster, item.EncryptedPayloadHex)
+	plaintext := decryptReplayPayload(t, cluster, item)
 	if string(plaintext) != string(rawTarget) {
 		t.Fatalf("decrypted target mismatch")
 	}
@@ -82,12 +84,12 @@ func TestReplayPlaceholderSplitEncryptionBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encrypt replay target: %v", err)
 	}
-	item, err := buildMockPlaceholderFromCiphertext(target, 3, encoded)
+	item, err := buildMockPlaceholderFromCiphertext(target, 3, 7, encoded)
 	if err != nil {
 		t.Fatalf("build placeholder from ciphertext: %v", err)
 	}
 
-	plaintext := decryptReplayPayload(t, cluster, item.EncryptedPayloadHex)
+	plaintext := decryptReplayPayload(t, cluster, item)
 	if string(plaintext) != string(rawTarget) {
 		t.Fatalf("decrypted target mismatch")
 	}
@@ -96,14 +98,66 @@ func TestReplayPlaceholderSplitEncryptionBoundary(t *testing.T) {
 	}
 }
 
+// requireSignedPlaceholder checks the signed bytes a node receives: the target
+// slot, the penalty, and that the ciphertext belongs to the signing account.
+func requireSignedPlaceholder(t *testing.T, cluster *be.ClusterBTE, item Transaction, slot uint64) {
+	t.Helper()
+	raw, err := decodeHexStrict(item.PlaceholderTxRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tx types.Transaction
+	if err := tx.UnmarshalBinary(raw); err != nil {
+		t.Fatal(err)
+	}
+	from, err := types.Sender(types.LatestSignerForChainID(tx.ChainId()), &tx)
+	if err != nil || !strings.EqualFold(from.Hex(), item.From) {
+		t.Fatalf("placeholder signed by %s, item says %s: %v", from, item.From, err)
+	}
+	parsed, err := ParsePlaceholderCalldata("0x" + hex.EncodeToString(tx.Data()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parsed.Slot != slot || parsed.EncryptedPayloadHex != item.EncryptedPayloadHex {
+		t.Fatalf("placeholder targets slot %d, want %d", parsed.Slot, slot)
+	}
+	if want := new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(max(tx.Gas(), parsed.RequestedGas))); tx.Value().Cmp(want) != 0 {
+		t.Fatalf("penalty = %s, want %s", tx.Value(), want)
+	}
+	ciphertext, err := decodeHexStrict(item.EncryptedPayloadHex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rejected, _, err := cluster.AdmitBatchBounded([][]byte{ciphertext}, [][]byte{from.Bytes()}, be.DecodeOptions{})
+	if err != nil || rejected[0] != nil {
+		t.Fatalf("ciphertext is not bound to its sender: %v %v", err, rejected)
+	}
+}
+
 func TestSignedMockPlaceholderUsesEIP7623CarrierGasLimit(t *testing.T) {
-	calldata := []byte{0x00, 0x01, 0x02}
+	calldata := buildPlaceholderCalldata(1, "0xabc", 21_000, []byte{0x00, 0x01, 0x02})
 	_, summary, err := signMockPlaceholderTx(0, calldata, "100")
 	if err != nil {
 		t.Fatalf("sign mock placeholder: %v", err)
 	}
 	if got, want := summary.Gas, estimateCarrierGas(calldata); got != want {
 		t.Fatalf("placeholder gas = %d, want EIP-7623 estimate %d", got, want)
+	}
+}
+
+// bloc-node reads this file in its own tests, so the two modules cannot drift
+// apart on the placeholder format.
+func TestMockPlaceholderMatchesTheFormatNodesCheck(t *testing.T) {
+	signed, _, err := signMockPlaceholderTx(4, buildPlaceholderCalldata(9, "0xabc", 200_000, []byte("ciphertext")), "7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := os.ReadFile(filepath.Join("..", "..", "..", "bloc-node", "internal", "app", "placeholder", "testdata", "mempool-placeholder.hex"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(signed); got != strings.TrimSpace(string(shared)) {
+		t.Fatalf("placeholder changed; update the shared file and the bloc-node parser together:\n%s", got)
 	}
 }
 
@@ -179,17 +233,17 @@ func signedTestTx(t *testing.T) []byte {
 	return raw
 }
 
-func decryptReplayPayload(t *testing.T, cluster *be.ClusterBTE, payloadHex string) []byte {
+func decryptReplayPayload(t *testing.T, cluster *be.ClusterBTE, item Transaction) []byte {
 	t.Helper()
-	payload, err := hex.DecodeString(strings.TrimPrefix(payloadHex, "0x"))
+	payload, err := hex.DecodeString(strings.TrimPrefix(item.EncryptedPayloadHex, "0x"))
 	if err != nil {
 		t.Fatalf("decode payload: %v", err)
 	}
-	ct, err := cluster.UnmarshalCiphertext(payload)
+	admitted, _, _, err := cluster.AdmitBatchBounded([][]byte{payload}, [][]byte{common.HexToAddress(item.From).Bytes()}, be.DecodeOptions{})
 	if err != nil {
-		t.Fatalf("unmarshal ciphertext: %v", err)
+		t.Fatalf("admit ciphertext: %v", err)
 	}
-	plan, err := cluster.PlanBatch([]be.Ciphertext{ct})
+	plan, err := cluster.PlanDecodedBatch(admitted)
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}

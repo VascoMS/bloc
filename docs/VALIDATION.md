@@ -1060,9 +1060,12 @@ Acceptance requires coverage proving:
 - a wrong share, or a proof made for another batch, sub-batch, or operator, never
   counts toward the threshold, including shares that arrive before the plan;
 - bad lists and ciphertexts are dropped before planning without changing the
-  `BatchID` of the remaining items; and
+  `BatchID` of the remaining items;
 - a payload that does not open is discarded alone, with or without its sender's
-  shares.
+  shares;
+- a ciphertext copied into another account's placeholder is never decrypted; and
+- every selected placeholder either has a matching transaction or is recorded as
+  kept, identically on every correct node.
 
 `bloc-node/internal/app/byzantine_test.go` and
 `bte/btd-impl-main/be/share_proof_test.go` hold these cases.
@@ -1074,7 +1077,9 @@ Acceptance requires coverage proving:
 - `merge_plan_us`: ACS decision through merge, ciphertext decoding, and planning.
 - `acs_output_decode_us`: accepted-proposal decoding inside `merge_plan_us`.
 - `agreed_set_us`: canonical hashing and agreed-set construction.
-- `merge_us`: placeholder validation, deduplication, ordering, and selection.
+- `merge_us`: placeholder parsing, sender recovery, deduplication, ordering, and
+  selection. Sender recovery exists only since decision 0042, so earlier values
+  are not comparable.
 - `ciphertext_decode_us`: selected BTE ciphertext deserialization and, since
   decision 0040, capsule-proof checking. Earlier sources checked capsule proofs in
   `share_generation_us` and `combine_us`, so these stages are not comparable
@@ -1178,8 +1183,8 @@ artifacts. Compose latency remains diagnostic.
 Encrypted-corpus acceptance additionally requires:
 
 - materialized Ethereum hashes match target corpus transactions;
-- inclusion-list responses expose encrypted payload and target metadata derived
-  from placeholder calldata without exposing raw target bytes; and
+- inclusion-list responses expose signed placeholders for the requested slot and
+  target metadata without exposing raw target bytes; and
 - evaluator manifests record `tx_source=mock-encrypted-corpus`, exact
   requested/received counts, and public/plaintext/encrypted prefix identities.
 

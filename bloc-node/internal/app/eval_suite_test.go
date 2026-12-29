@@ -882,7 +882,7 @@ func TestFinalCampaignRejectsSyntheticBeforeExecution(t *testing.T) {
 
 func TestCorpusProvenanceSelectsExactPrefixIdentity(t *testing.T) {
 	provenance := corpusProvenance{
-		SchemaVersion:           "bloc-encrypted-corpus-v1",
+		SchemaVersion:           "bloc-encrypted-corpus-v2",
 		CiphertextWireVersion:   "bte-tx-v2",
 		PublicConfigID:          "public",
 		PlaintextMasterCorpusID: "master",
@@ -918,6 +918,11 @@ func TestResultsConsistentChecksMaterializedHashes(t *testing.T) {
 	other.Materialized.MergedSetHash = "different"
 	if resultsConsistent([]Result{base, other}) {
 		t.Fatal("different merged-set hashes were accepted as consistent")
+	}
+	other = base
+	other.Materialized.KeptPlaceholders = []KeptPlaceholder{{Hash: "0x01", Reason: keptMismatch}}
+	if resultsConsistent([]Result{base, other}) {
+		t.Fatal("different kept placeholders were accepted as consistent")
 	}
 }
 

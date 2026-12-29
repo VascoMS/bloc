@@ -163,7 +163,6 @@ type WireShare struct {
 }
 
 type BlockspaceConfig = inclusion.BlockspaceConfig
-type EncryptedPlaceholder = inclusion.EncryptedPlaceholder
 type InclusionList = inclusion.InclusionList
 type AgreedInclusionSet = inclusion.AgreedInclusionSet
 type MergedEncryptedSet = inclusion.MergedEncryptedSet
@@ -171,29 +170,47 @@ type MergedEncryptedSet = inclusion.MergedEncryptedSet
 // MaterializedTransactionSet is the final slot artifact after the selected
 // encrypted placeholders have been decrypted.
 type MaterializedTransactionSet struct {
-	Slot             uint64              `json:"slot"`
-	AgreedSetHash    string              `json:"agreed_set_hash"`
-	MergedSetHash    string              `json:"merged_set_hash"`
-	SelectedGas      uint64              `json:"selected_gas"`
-	EncryptedHashes  []string            `json:"encrypted_hashes"`
-	PlaintextHashes  []string            `json:"plaintext_hashes"`
-	EthereumTxHashes []string            `json:"ethereum_tx_hashes,omitempty"`
-	EthereumTxs      []EthereumTxSummary `json:"ethereum_txs,omitempty"`
-	PlaintextsHex    []string            `json:"plaintexts_hex"`
+	Slot          uint64 `json:"slot"`
+	AgreedSetHash string `json:"agreed_set_hash"`
+	MergedSetHash string `json:"merged_set_hash"`
+	SelectedGas   uint64 `json:"selected_gas"`
+	// PlaceholderHashes and the plaintext fields share one order.
+	PlaceholderHashes []string            `json:"placeholder_hashes"`
+	PlaintextHashes   []string            `json:"plaintext_hashes"`
+	EthereumTxHashes  []string            `json:"ethereum_tx_hashes,omitempty"`
+	EthereumTxs       []EthereumTxSummary `json:"ethereum_txs,omitempty"`
+	PlaintextsHex     []string            `json:"plaintexts_hex"`
+	// KeptPlaceholders stay in the block because no matching transaction
+	// replaced them, so each one pays its penalty.
+	KeptPlaceholders []KeptPlaceholder `json:"kept_placeholders,omitempty"`
+}
+
+// Reasons why a placeholder stays in the block.
+const (
+	keptInvalidEncryption = "invalid_encryption"
+	keptUndecryptable     = "undecryptable"
+	keptMismatch          = "transaction_mismatch"
+)
+
+// KeptPlaceholder is one placeholder that stays in the block. The prototype
+// records the penalty but does not execute it.
+type KeptPlaceholder struct {
+	Hash       string `json:"hash"`
+	From       string `json:"from"`
+	PenaltyWei string `json:"penalty_wei"`
+	Reason     string `json:"reason"`
 }
 
 type EthereumTxSummary = ethdemo.Summary
 
 // SubmitTxRequest is accepted by the prototype HTTP API. The raw transaction
-// may be supplied as hex; the remaining fields are metadata used by the merge
-// rule before the encrypted payload is decrypted and parsed.
+// may be supplied as hex. The node encrypts it and signs the placeholder with a
+// demo account, which stands in for the user's wallet. Gas defaults to the raw
+// transaction's own gas limit.
 type SubmitTxRequest struct {
 	RawTx                 string `json:"raw_tx"`
 	Gas                   uint64 `json:"gas,omitempty"`
 	EffectiveFeePerGasWei string `json:"effective_fee_per_gas_wei,omitempty"`
-	From                  string `json:"from,omitempty"`
-	Nonce                 uint64 `json:"nonce,omitempty"`
-	Kind                  string `json:"kind,omitempty"`
 }
 
 type slotPhase string
@@ -230,8 +247,9 @@ type slotState struct {
 	phase               slotPhase
 	slot                *hbbft.SlotACS
 	startOnce           sync.Once
-	pending             []EncryptedPlaceholder
+	pending             [][]byte
 	seenPending         map[string]bool
+	selected            []inclusion.SelectedPlaceholder
 	plan                be.BatchPlan
 	material            MaterializedTransactionSet
 	planned             bool
@@ -346,6 +364,7 @@ type Metrics struct {
 	RejectedLists                int              `json:"rejected_lists"`
 	RejectedCiphertexts          int              `json:"rejected_ciphertexts"`
 	UndecryptableCiphertexts     int              `json:"undecryptable_ciphertexts"`
+	KeptPlaceholders             int              `json:"kept_placeholders"`
 	MergedSetHash                string           `json:"merged_set_hash,omitempty"`
 	SelectedCiphertexts          int              `json:"selected_ciphertexts"`
 	SkippedCiphertexts           int              `json:"skipped_ciphertexts"`

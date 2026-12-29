@@ -39,11 +39,17 @@ type BTD struct {
 	N     int
 }
 
+// VerifyCT checks a capsule proof that is not bound to any context.
 func (b *BTD) VerifyCT(ct CT) (bool, error) {
+	return b.verifyCTFor(ct, nil)
+}
+
+// verifyCTFor checks a capsule proof made for the given context.
+func (b *BTD) verifyCTFor(ct CT, context []byte) (bool, error) {
 	if ct.I < 0 || ct.I >= b.B {
 		return false, fmt.Errorf("ciphertext index out of domain: %d", ct.I)
 	}
-	h, err := b.SHash(b.eg.PK, ct, ct.Pi.Ap, ct.Pi.Bp, ct.Pi.Yp)
+	h, err := b.SHash(b.eg.PK, ct, ct.Pi.Ap, ct.Pi.Bp, ct.Pi.Yp, context)
 	if err != nil {
 		return false, err
 	}
@@ -124,6 +130,11 @@ func (b *BTD) KeyGen(n, t int) ([]*share.PriShare, kyber.Point) {
 }
 
 func (b *BTD) Enc(pk kyber.Point, i int, m kyber.Point) (CT, error) {
+	return b.encFor(pk, i, m, nil)
+}
+
+// encFor encrypts m and binds the capsule proof to the given context.
+func (b *BTD) encFor(pk kyber.Point, i int, m kyber.Point, context []byte) (CT, error) {
 	// Generate a PRF key
 	k := b.prf.KeyGen()
 	// Puncture it in the i-th index
@@ -155,7 +166,7 @@ func (b *BTD) Enc(pk kyber.Point, i int, m kyber.Point) (CT, error) {
 		Kp:    kp,
 		C:     egct,
 	}
-	h, err := b.SHash(pk, ct, Ap, Bp, yp)
+	h, err := b.SHash(pk, ct, Ap, Bp, yp, context)
 	if err != nil {
 		return CT{}, err
 	}
@@ -409,7 +420,7 @@ func (h *Hasher) Size() int {
 	return h.hash.Size()
 }
 
-func (b *BTD) SHash(pk kyber.Point, c CT, Ap, Bp, yp kyber.Point) (kyber.Scalar, error) {
+func (b *BTD) SHash(pk kyber.Point, c CT, Ap, Bp, yp kyber.Point, context []byte) (kyber.Scalar, error) {
 	// Hash to compute the challenge for Schnorr ZK proof.
 	h := b.suite.Hash()
 	h.Reset()
@@ -446,6 +457,11 @@ func (b *BTD) SHash(pk kyber.Point, c CT, Ap, Bp, yp kyber.Point) (kyber.Scalar,
 	}
 	if _, err := c.C.B.MarshalTo(h); err != nil {
 		return nil, err
+	}
+	if len(context) > 0 {
+		if _, err := fmt.Fprintf(h, "context:%d:%s", len(context), context); err != nil {
+			return nil, err
+		}
 	}
 	return b.suite.G1().Scalar().SetBytes(h.Sum(nil)), nil
 }

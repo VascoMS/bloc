@@ -235,9 +235,17 @@ func writePublicConfigField(writer io.Writer, value []byte) {
 	_, _ = writer.Write(value)
 }
 
+// EncryptTx encrypts a transaction that is not bound to any sender.
 func (c *ClusterBTE) EncryptTx(rawTx []byte, index int) (Ciphertext, error) {
+	return c.EncryptTxFor(rawTx, index, nil)
+}
+
+// EncryptTxFor encrypts a transaction and binds its capsule proof to the public
+// context, such as the address that submits it. AdmitBatchBounded accepts the
+// ciphertext only with the same context, so nobody can reuse it under another.
+func (c *ClusterBTE) EncryptTxFor(rawTx []byte, index int, context []byte) (Ciphertext, error) {
 	capsuleSecret := c.pickGT()
-	capsule, err := c.btd.Enc(c.PK.Point, index, capsuleSecret)
+	capsule, err := c.btd.encFor(c.PK.Point, index, capsuleSecret, context)
 	if err != nil {
 		return Ciphertext{}, err
 	}
@@ -351,8 +359,9 @@ func (c *ClusterBTE) DecodeBatchBounded(encoded [][]byte, options DecodeOptions)
 // only the valid ciphertexts in their original order. rejected[i] explains why
 // encoded[i] was dropped and is nil when it was admitted. The outcome depends
 // only on the encodings and the public setup, so correct nodes drop the same
-// ones. Callers must not mutate encoded during this call.
-func (c *ClusterBTE) AdmitBatchBounded(encoded [][]byte, options DecodeOptions) (DecodedBatch, []error, DecodeStats, error) {
+// ones. contexts[i] is the context encoded[i] must be bound to; nil contexts mean
+// that no ciphertext is bound. Callers must not mutate the inputs during this call.
+func (c *ClusterBTE) AdmitBatchBounded(encoded, contexts [][]byte, options DecodeOptions) (DecodedBatch, []error, DecodeStats, error) {
 	configured, effective, err := effectiveDecodeWorkers(options.MaxWorkers, len(encoded))
 	stats := DecodeStats{ConfiguredWorkers: configured, EffectiveWorkers: effective}
 	if err != nil {
@@ -360,6 +369,9 @@ func (c *ClusterBTE) AdmitBatchBounded(encoded [][]byte, options DecodeOptions) 
 	}
 	if len(encoded) > c.Params.BMax {
 		return DecodedBatch{}, nil, stats, fmt.Errorf("batch size %d exceeds BMax %d", len(encoded), c.Params.BMax)
+	}
+	if contexts != nil && len(contexts) != len(encoded) {
+		return DecodedBatch{}, nil, stats, fmt.Errorf("provided %d contexts for %d ciphertexts", len(contexts), len(encoded))
 	}
 	type outcome struct {
 		ciphertext Ciphertext
@@ -369,7 +381,11 @@ func (c *ClusterBTE) AdmitBatchBounded(encoded [][]byte, options DecodeOptions) 
 	rejected := make([]error, 0, len(encoded))
 	var kept [][]byte
 	err = runOrderedJobs(effective, len(encoded), func(i int) (outcome, error) {
-		ciphertext, err := c.admitCiphertext(encoded[i])
+		var context []byte
+		if contexts != nil {
+			context = contexts[i]
+		}
+		ciphertext, err := c.admitCiphertext(encoded[i], context)
 		return outcome{ciphertext: ciphertext, err: err}, nil
 	}, func(done outcome) error {
 		if done.err == nil {
@@ -386,12 +402,12 @@ func (c *ClusterBTE) AdmitBatchBounded(encoded [][]byte, options DecodeOptions) 
 	return admitted, rejected, stats, nil
 }
 
-func (c *ClusterBTE) admitCiphertext(raw []byte) (Ciphertext, error) {
+func (c *ClusterBTE) admitCiphertext(raw, context []byte) (Ciphertext, error) {
 	ciphertext, err := c.UnmarshalCiphertext(raw)
 	if err != nil {
 		return Ciphertext{}, err
 	}
-	ok, err := c.btd.VerifyCT(ciphertext.Capsule)
+	ok, err := c.btd.verifyCTFor(ciphertext.Capsule, context)
 	if err != nil {
 		return Ciphertext{}, err
 	}

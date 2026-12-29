@@ -160,7 +160,7 @@ func TestFinalCampaignBundleValidationAcceptsScaleExtensionInputs(t *testing.T) 
 				Blockspace: BlockspaceConfig{MaxDecryptedTxs: test.bmax},
 			}
 			corpus := corpusProvenance{
-				SchemaVersion: "bloc-encrypted-corpus-v1", CiphertextWireVersion: be.LibraryVersion,
+				SchemaVersion: "bloc-encrypted-corpus-v2", CiphertextWireVersion: be.LibraryVersion,
 				PublicConfigID: publicID, PlaintextMasterCorpusID: "plaintext-master",
 				PlaintextPrefixSetIDs: prefixes, EncryptedCorpusID: "encrypted-master",
 				EncryptedPrefixSetIDs: encryptedPrefixes, BMax: test.bmax, AvailableCount: test.bmax,
@@ -354,7 +354,7 @@ func writeCampaignBundleFixture(t *testing.T, n, threshold int, bmaxOverride ...
 		encryptedPrefixes["512"] = "encrypted-512"
 	}
 	corpus := map[string]any{
-		"schema_version": "bloc-encrypted-corpus-v1", "ciphertext_wire_version": be.LibraryVersion,
+		"schema_version": "bloc-encrypted-corpus-v2", "ciphertext_wire_version": be.LibraryVersion,
 		"public_config_id": publicID, "plaintext_master_corpus_id": "plaintext-master",
 		"plaintext_prefix_set_ids": prefixes, "encrypted_corpus_id": "encrypted-master",
 		"encrypted_prefix_set_ids": encryptedPrefixes,

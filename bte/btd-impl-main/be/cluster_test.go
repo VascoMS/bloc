@@ -128,7 +128,7 @@ func TestProofChallengeBindsSelectedCRSPoint(t *testing.T) {
 	ct, err := cluster.btd.Enc(cluster.PK.Point, 3, cluster.pickGT())
 	require.NoError(t, err)
 
-	original, err := cluster.btd.SHash(cluster.PK.Point, ct, ct.Pi.Ap, ct.Pi.Bp, ct.Pi.Yp)
+	original, err := cluster.btd.SHash(cluster.PK.Point, ct, ct.Pi.Ap, ct.Pi.Bp, ct.Pi.Yp, nil)
 	require.NoError(t, err)
 
 	selected := cluster.btd.prf.G1xi[ct.I]
@@ -140,7 +140,7 @@ func TestProofChallengeBindsSelectedCRSPoint(t *testing.T) {
 		cluster.btd.prf.G1xi[ct.I] = selected
 	})
 
-	changed, err := cluster.btd.SHash(cluster.PK.Point, ct, ct.Pi.Ap, ct.Pi.Bp, ct.Pi.Yp)
+	changed, err := cluster.btd.SHash(cluster.PK.Point, ct, ct.Pi.Ap, ct.Pi.Bp, ct.Pi.Yp, nil)
 	require.NoError(t, err)
 	require.False(t, original.Equal(changed))
 }

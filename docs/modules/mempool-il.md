@@ -71,9 +71,8 @@ hash|from|nonce|gas|kind|effective_fee
 ```
 
 The HTTP list hash is not forwarded into the `bloc-node` proposal. The sidecar
-adapts selected encrypted payloads into its own `EncryptedPlaceholder` values,
-recomputes their ciphertext hashes, and then computes the protocol inclusion-
-list identity defined by `bloc-node`.
+reads only `signed_placeholder_hex`, checks each signed transaction itself, and
+then computes the protocol inclusion-list identity defined by `bloc-node`.
 
 ## Stage-By-Stage Data Flow
 
@@ -110,14 +109,17 @@ prototype placeholder format only when calldata is:
 
 ```text
 "phld" selector (4 bytes)
+target slot (32-byte big-endian integer)
 target commitment (32 bytes)
 requested gas (32-byte big-endian integer)
 encrypted BTE ciphertext bytes (one or more bytes)
 ```
 
 Successful parsing changes the record kind to `placeholder`, sets the target
-commitment, derives SHA-256 of the encrypted payload, and replaces transaction
-gas with the requested gas when it is nonzero. This is a custom prototype
+commitment, derives SHA-256 of the encrypted payload, and raises the record's gas
+to the requested gas when that is larger, because either transaction may end up in
+the block. RPC sources return fields rather than signed bytes, so `normalizeTx`
+rebuilds the signed placeholder from the JSON object. This is a custom prototype
 encoding, not standard Ethereum ABI encoding or a finalized on-chain contract
 interface.
 
@@ -144,7 +146,8 @@ slice, so HTTP encoding and list construction do not block writers.
 
 `Builder.Build`:
 
-1. drops records with empty hash or zero gas;
+1. drops records with empty hash or zero gas, and placeholders without signed
+   bytes;
 2. deduplicates by transaction hash;
 3. sorts by effective fee descending, sender ascending, nonce ascending, and
    hash ascending;
@@ -166,16 +169,21 @@ selected entry it:
 2. requires a nonzero chain ID and recovers the sender;
 3. verifies the configured CRS SHA-256 and reconstructs the BTE public object
    from the versioned public CRS artifact, `BMax`, and public key;
-4. calls `EncryptTx(raw, index % BMax)`;
-5. encodes calldata using the custom placeholder format;
-6. derives a deterministic mock private key from the corpus index;
-7. signs an EIP-1559 placeholder transaction on development chain 1337;
+4. derives a deterministic mock private key from the corpus index;
+5. calls `EncryptTxFor(raw, index % BMax, mock address)`, so the ciphertext works
+   only in placeholders from that account;
+6. encodes calldata using the custom placeholder format, for slot 0;
+7. signs an EIP-1559 placeholder transaction on development chain 1337 that pays
+   the penalty `reserved gas * fee` to the stand-in contract address;
 8. parses the resulting calldata through the normal classifier; and
 9. verifies proofs, threshold-decrypts the completed artifact, compares every
    plaintext, and writes atomically.
 
 The measured source loads and validates that artifact at startup and returns
-immutable bounded prefixes without an encryption cache or per-slot mutation.
+bounded prefixes without encrypting again. A placeholder is valid for one slot
+only, so `FetchSlot` signs the prefix for the requested slot in parallel and keeps
+the latest slot. Signing 512 placeholders added about 7 ms to a request on a
+laptop. Ciphertexts, accounts, and corpus identities do not change between slots.
 result. Later requests return a shallow copy of the cached transaction slice.
 Encryption is randomized, so the cached value is stable within a process but a
 fresh service process produces different ciphertext bytes for the same corpus
@@ -238,12 +246,12 @@ rate limits, or a production API schema.
   of normalized records, independent of Go map iteration.
 - Alchemy replacement ties are deterministic.
 - Measured artifacts are encrypted and threshold-decrypted as an offline
-  self-check. Static serving performs no encryption and returns byte-identical
-  prefixes across slots.
-- `slot` is request correlation only; `limit` selects the exact nested prefix.
+  self-check. Static serving performs no encryption; ciphertexts are identical
+  across slots, and signed placeholders are deterministic for a slot.
+- `slot` is signed into every placeholder; `limit` selects the exact nested prefix.
   `PublicConfigID` and corpus/prefix IDs reject misrouting before ACS.
 - Target raw bytes never appear in the measured HTTP response. `bloc-node`
-  consumes the parsed encrypted payload and must not encrypt it again.
+  reads the ciphertext from the signed placeholder and must not encrypt it again.
 - `mempool-il` ordering is proposal-local. ACS and `bloc-node` merge determine
   the final selected ordering.
 
@@ -259,7 +267,8 @@ rate limits, or a production API schema.
 - The builder silently drops empty-hash/zero-gas records and skips candidates
   that do not fit its gas cap.
 - `bloc-node` ignores non-placeholder records from the HTTP provider and fails
-  proposal construction when a selected encrypted payload is malformed hex.
+  proposal construction when a signed placeholder is malformed hex. It leaves out
+  placeholders that fail its checks.
 
 ## Concurrency, Lifecycle, And Ownership
 
@@ -297,7 +306,9 @@ The current module tests cover:
 - plaintext and placeholder classification in `classifier_test.go`;
 - public-pending RPC normalization and nil pending blocks;
 - Alchemy replacement, tie-breaking, filter recovery, and TTL behavior; and
-- replay encryption, signed placeholder parsing, and ciphertext scope;
+- replay encryption, signed placeholder parsing, per-slot signing, and ciphertext
+  binding;
+- a signed placeholder shared with the `bloc-node` tests, so the formats match;
 - strict committed-corpus validity, distribution, size, and uniqueness; and
 - client-overhead sampling, serialization, gas estimation, CSV schema, and
   real encryption-boundary integration.

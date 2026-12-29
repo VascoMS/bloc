@@ -88,8 +88,8 @@ curl -s http://127.0.0.1:8080/inclusion-list | jq
 - `public-pending`: pending-block candidate only
 - `alchemy-pending`: approximate mempool view reconstructed from provider events and backfill
 - `encrypted-corpus`: measured thesis/mock mode; validates one offline-encrypted
-  artifact at startup and serves byte-identical bounded prefixes without
-  request-time encryption or mutable slot state
+  artifact at startup and serves bounded prefixes without request-time encryption,
+  signing their placeholders for the requested slot
 - `replay-placeholder-dev`: development-only public-key encryption adapter
 
 ### Immutable Encrypted-Corpus Mode
@@ -115,8 +115,8 @@ go run ./cmd/encrypt-corpus \
   -out <private-bundle>/encrypted-corpus.json
 ```
 
-`GET /inclusion-list?slot=<slot>&limit=<count>` returns the exact immutable
-prefix and its public/plaintext/encrypted identities. It never returns raw
+`GET /inclusion-list?slot=<slot>&limit=<count>` returns the exact corpus
+prefix as placeholders signed for that slot, and its public/plaintext/encrypted identities. It never returns raw
 target bytes. The final campaign bundle verifier binds these identities before
 topology-specific public node and evaluator configuration is materialized.
 The strict campaign-identity decoder also recognizes

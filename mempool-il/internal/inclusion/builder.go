@@ -36,8 +36,7 @@ type Item struct {
 	Gas                      uint64 `json:"gas"`
 	Kind                     string `json:"kind"`
 	EffectiveFeePerGW        string `json:"effective_fee_per_gas_wei"`
-	PlaceholderEnvelopeHex   string `json:"placeholder_envelope_hex,omitempty"`
-	EncryptedPayloadHex      string `json:"encrypted_payload_hex,omitempty"`
+	SignedPlaceholderHex     string `json:"signed_placeholder_hex,omitempty"`
 	EncryptedPayloadHash     string `json:"encrypted_payload_hash,omitempty"`
 	TargetTxHash             string `json:"target_tx_hash,omitempty"`
 	TargetTxType             uint8  `json:"target_tx_type,omitempty"`
@@ -69,6 +68,9 @@ func (b *Builder) build(snapshot mempool.Snapshot, sortByFee bool) List {
 	candidates := make([]mempool.Transaction, 0, len(snapshot.Transactions))
 	for _, tx := range snapshot.Transactions {
 		if tx.Hash == "" || tx.Gas == 0 {
+			continue
+		}
+		if tx.Kind == mempool.TxKindPlaceholder && tx.PlaceholderTxRaw == "" {
 			continue
 		}
 		if seen[tx.Hash] {
@@ -105,10 +107,6 @@ func (b *Builder) build(snapshot mempool.Snapshot, sortByFee bool) List {
 			continue
 		}
 		fee := tx.EffectiveFeePerGas()
-		placeholderEnvelope := ""
-		if tx.Kind == mempool.TxKindPlaceholder {
-			placeholderEnvelope = strings.TrimPrefix(tx.Input, "0x")
-		}
 		items = append(items, Item{
 			Hash:                     tx.Hash,
 			From:                     tx.From,
@@ -116,8 +114,7 @@ func (b *Builder) build(snapshot mempool.Snapshot, sortByFee bool) List {
 			Gas:                      tx.Gas,
 			Kind:                     string(tx.Kind),
 			EffectiveFeePerGW:        fee.String(),
-			PlaceholderEnvelopeHex:   placeholderEnvelope,
-			EncryptedPayloadHex:      tx.EncryptedPayloadHex,
+			SignedPlaceholderHex:     tx.PlaceholderTxRaw,
 			EncryptedPayloadHash:     tx.EncryptedPayloadHash,
 			TargetTxHash:             tx.TargetTxHash,
 			TargetTxType:             tx.TargetTxType,

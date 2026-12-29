@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,9 +24,11 @@ import (
 
 	"bloc-node/internal/app/ethdemo"
 	"bloc-node/internal/app/inclusion"
+	"bloc-node/internal/app/placeholder"
 	"btd/be"
 	"btd/curves"
 	"github.com/anthdm/hbbft"
+	ethcrypto "github.com/ethereum/go-ethereum/crypto"
 	"github.com/libp2p/go-libp2p/core/peer"
 	"go.dedis.ch/kyber/v4"
 	"go.dedis.ch/kyber/v4/share"
@@ -424,11 +428,7 @@ func (n *Node) handleSubmitTx(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	req := SubmitTxRequest{
-		Gas:                   n.cfg.Blockspace.DefaultTxGas,
-		EffectiveFeePerGasWei: "0",
-		Kind:                  "placeholder",
-	}
+	var req SubmitTxRequest
 	if strings.HasPrefix(r.Header.Get("content-type"), "application/json") {
 		if err := json.Unmarshal(raw, &req); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
@@ -442,48 +442,34 @@ func (n *Node) handleSubmitTx(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Gas == 0 {
 		req.Gas = n.cfg.Blockspace.DefaultTxGas
-	}
-	if req.Kind == "" {
-		req.Kind = "placeholder"
+		if summary, err := ethdemo.Parse(raw); err == nil {
+			req.Gas = summary.Gas
+		}
 	}
 	if req.EffectiveFeePerGasWei == "" {
 		req.EffectiveFeePerGasWei = "0"
 	}
-	if !validNonNegativeDecimal(req.EffectiveFeePerGasWei) {
+	fee, ok := new(big.Int).SetString(req.EffectiveFeePerGasWei, 10)
+	if !ok || fee.Sign() < 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "effective_fee_per_gas_wei must be a non-negative integer"})
 		return
 	}
 	n.mu.Lock()
 	index := len(n.pending) % n.cfg.BMax
 	n.mu.Unlock()
-	ct, err := n.cluster.EncryptTx(raw, index)
+	signed, account, err := n.signPlaceholder(raw, index, req.Gas, fee)
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	encoded, err := ct.MarshalBinary()
-	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	hash := hashHex(encoded)
-	item := EncryptedPlaceholder{
-		Hash:                  hash,
-		Ciphertext:            encoded,
-		Gas:                   req.Gas,
-		EffectiveFeePerGasWei: req.EffectiveFeePerGasWei,
-		From:                  strings.ToLower(req.From),
-		Nonce:                 req.Nonce,
-		Kind:                  req.Kind,
-	}
 	n.mu.Lock()
-	if !n.seenPending[hash] {
+	if !n.seenPending[account] {
 		if len(n.pending) >= n.cfg.BMax {
 			n.mu.Unlock()
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": fmt.Sprintf("proposal item count exceeds BMax %d", n.cfg.BMax)})
 			return
 		}
-		candidateItems := append(append([]EncryptedPlaceholder(nil), n.pending...), item)
+		candidateItems := append(slices.Clone(n.pending), signed)
 		candidateList := InclusionList{Slot: n.id, OperatorID: n.self.ID, Items: candidateItems}
 		candidateEncoded, encodeErr := inclusion.EncodeList(candidateList)
 		if encodeErr != nil {
@@ -497,12 +483,33 @@ func (n *Node) handleSubmitTx(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		n.pending = candidateItems
-		n.seenPending[hash] = true
+		n.seenPending[account] = true
 		n.metrics.SubmittedTxs++
 		n.metrics.SubmittedBytes += len(raw)
 	}
 	n.mu.Unlock()
-	writeJSON(w, http.StatusOK, map[string]any{"hash": hash, "index": index, "ciphertext_bytes": len(encoded), "gas": req.Gas})
+	writeJSON(w, http.StatusOK, map[string]any{"account": account, "index": index, "placeholder_bytes": len(signed), "gas": req.Gas})
+}
+
+// signPlaceholder encrypts a raw transaction and signs its placeholder the way a
+// user's wallet would, with a demo account derived from the transaction.
+func (n *Node) signPlaceholder(raw []byte, index int, gas uint64, fee *big.Int) ([]byte, string, error) {
+	key, account, err := placeholder.DemoKey(hashHex(raw))
+	if err != nil {
+		return nil, "", err
+	}
+	ciphertext, err := n.cluster.EncryptTxFor(raw, index, account.Bytes())
+	if err != nil {
+		return nil, "", err
+	}
+	encoded, err := ciphertext.MarshalBinary()
+	if err != nil {
+		return nil, "", err
+	}
+	signed, err := placeholder.Sign(placeholder.Request{
+		Slot: n.id, TargetHash: ethcrypto.Keccak256Hash(raw), TargetGas: gas, FeePerGas: fee, Ciphertext: encoded,
+	}, key)
+	return signed, account.Hex(), err
 }
 
 // startConsensus builds this node's inclusion-list proposal, inputs it into the
@@ -730,13 +737,14 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	decodedAt := time.Now()
 	agreed := inclusion.NewAgreedSet(n.id, lists)
 	agreedAt := time.Now()
-	merged := inclusion.Merge(n.id, lists, n.cfg.Blockspace, n.cfg.BMax)
+	merged := inclusion.Merge(n.id, lists, n.cfg.Blockspace, n.cfg.BMax, n.cfg.Limits.MaxDecodeWorkers)
 	mergedAt := time.Now()
-	encodedCiphertexts := make([][]byte, 0, len(merged.Items))
-	for _, item := range merged.Items {
-		encodedCiphertexts = append(encodedCiphertexts, item.Ciphertext)
+	encodedCiphertexts := make([][]byte, len(merged.Items))
+	senders := make([][]byte, len(merged.Items))
+	for i, item := range merged.Items {
+		encodedCiphertexts[i], senders[i] = item.Ciphertext, item.From.Bytes()
 	}
-	decodedBatch, rejections, decodeStats, err := n.cluster.AdmitBatchBounded(encodedCiphertexts, be.DecodeOptions{
+	decodedBatch, rejections, decodeStats, err := n.cluster.AdmitBatchBounded(encodedCiphertexts, senders, be.DecodeOptions{
 		MaxWorkers: n.cfg.Limits.MaxDecodeWorkers,
 	})
 	ciphertextsAt := time.Now()
@@ -746,10 +754,12 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 		n.markSlotFailed("decode")
 		return
 	}
+	var kept []KeptPlaceholder
 	if rejected := len(encodedCiphertexts) - decodedBatch.Len(); rejected > 0 {
 		for i, reason := range rejections {
 			if reason != nil {
 				log.Printf("event=ciphertext_rejected node_id=%d slot=%d hash=%s reason=%q", n.self.ID, n.id, merged.Items[i].Hash, reason)
+				kept = append(kept, keptPlaceholder(merged.Items[i], keptInvalidEncryption))
 			}
 		}
 		merged = merged.Keep(func(i int) bool { return rejections[i] == nil })
@@ -759,7 +769,7 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	n.metrics.RejectedCiphertexts = len(encodedCiphertexts) - decodedBatch.Len()
 	n.mu.Unlock()
 	if decodedBatch.Len() == 0 {
-		n.finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, mergedAt, ciphertextsAt, agreed, merged)
+		n.finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, mergedAt, ciphertextsAt, agreed, merged, kept)
 		return
 	}
 	plan, err := n.cluster.PlanDecodedBatch(decodedBatch)
@@ -784,12 +794,14 @@ func (n *Node) handleACSOutput(out *hbbft.SlotOutput) {
 	n.metricTimes.planDone = planAt
 	n.metricTimes.shareGenerationStart = planAt
 	n.material = MaterializedTransactionSet{
-		Slot:            n.id,
-		AgreedSetHash:   agreed.Hash,
-		MergedSetHash:   merged.Hash,
-		SelectedGas:     merged.SelectedGas,
-		EncryptedHashes: inclusion.EncryptedHashes(merged.Items),
+		Slot:              n.id,
+		AgreedSetHash:     agreed.Hash,
+		MergedSetHash:     merged.Hash,
+		SelectedGas:       merged.SelectedGas,
+		PlaceholderHashes: inclusion.PlaceholderHashes(merged.Items),
+		KeptPlaceholders:  kept,
 	}
+	n.selected = merged.Items
 	n.planned = true
 	n.metrics.ACSDecisionUnixNano = decisionAt.UnixNano()
 	n.metrics.PlanDoneUnixNano = planAt.UnixNano()
@@ -920,7 +932,7 @@ func decodeAcceptedLists(expectedSlot uint64, batches []hbbft.AcceptedBatch, bma
 
 // finishEmptyMaterializedSet records a successful slot result when ACS decides
 // no decryptable ciphertexts.
-func (n *Node) finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, mergedAt, ciphertextsAt time.Time, agreed AgreedInclusionSet, merged MergedEncryptedSet) {
+func (n *Node) finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, mergedAt, ciphertextsAt time.Time, agreed AgreedInclusionSet, merged MergedEncryptedSet, kept []KeptPlaceholder) {
 	now := time.Now()
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -940,14 +952,16 @@ func (n *Node) finishEmptyMaterializedSet(decisionAt, decodedAt, agreedAt, merge
 	n.metricTimes.combineDone = ciphertextsAt
 	n.metricTimes.materialized = now
 	n.material = MaterializedTransactionSet{
-		Slot:            n.id,
-		AgreedSetHash:   agreed.Hash,
-		MergedSetHash:   merged.Hash,
-		SelectedGas:     merged.SelectedGas,
-		EncryptedHashes: inclusion.EncryptedHashes(merged.Items),
-		PlaintextHashes: []string{},
-		PlaintextsHex:   []string{},
+		Slot:              n.id,
+		AgreedSetHash:     agreed.Hash,
+		MergedSetHash:     merged.Hash,
+		SelectedGas:       merged.SelectedGas,
+		PlaceholderHashes: inclusion.PlaceholderHashes(merged.Items),
+		PlaintextHashes:   []string{},
+		PlaintextsHex:     []string{},
+		KeptPlaceholders:  kept,
 	}
+	n.metrics.KeptPlaceholders = len(kept)
 	n.metrics.ACSDecisionUnixNano = decisionAt.UnixNano()
 	n.metrics.PlanDoneUnixNano = ciphertextsAt.UnixNano()
 	n.metrics.ShareGenerationStartUnixNano = ciphertextsAt.UnixNano()
@@ -1009,9 +1023,13 @@ func (n *Node) tryCombine() {
 	ethereumTxHashes := make([]string, len(results))
 	ethereumTxs := make([]EthereumTxSummary, len(results))
 	undecryptable := 0
+	keep := func(i int, reason string) {
+		attempt.material.KeptPlaceholders = append(attempt.material.KeptPlaceholders, keptPlaceholder(attempt.selected[i], reason))
+	}
 	for i, r := range results {
 		if r.Err != nil {
 			undecryptable++
+			keep(i, keptUndecryptable)
 			plaintexts[i] = "ERROR:" + r.Err.Error()
 			plaintextHashes[i] = ""
 			continue
@@ -1021,6 +1039,12 @@ func (n *Node) tryCombine() {
 		txSummary, err := ethdemo.Parse(r.Plaintext)
 		if err != nil {
 			plaintexts[i] = "ERROR:invalid ethereum transaction:" + err.Error()
+			keep(i, keptMismatch)
+			continue
+		}
+		if promised := attempt.selected[i]; txSummary.Hash != promised.TargetHash.Hex() || txSummary.Gas != promised.TargetGas {
+			plaintexts[i] = "ERROR:transaction does not match its placeholder"
+			keep(i, keptMismatch)
 			continue
 		}
 		ethereumTxHashes[i] = txSummary.Hash
@@ -1043,6 +1067,7 @@ func (n *Node) tryCombine() {
 	n.combineInFlight = false
 	if n.result == nil && n.failure == nil {
 		n.metrics.UndecryptableCiphertexts = undecryptable
+		n.metrics.KeptPlaceholders = len(attempt.material.KeptPlaceholders)
 		n.metricTimes.threshold = thresholdAt
 		n.metricTimes.combineDone = combineAt
 		n.metricTimes.materialized = materializedAt
@@ -1064,7 +1089,13 @@ func (n *Node) tryCombine() {
 	n.mu.Unlock()
 }
 
+// keptPlaceholder records a placeholder that no matching transaction replaced.
+func keptPlaceholder(item inclusion.SelectedPlaceholder, reason string) KeptPlaceholder {
+	return KeptPlaceholder{Hash: item.Hash, From: item.From.Hex(), PenaltyWei: item.Penalty.String(), Reason: reason}
+}
+
 type combineAttempt struct {
+	selected []inclusion.SelectedPlaceholder
 	plan     be.BatchPlan
 	material MaterializedTransactionSet
 	shares   []be.DecryptionShare
@@ -1084,7 +1115,7 @@ func (n *Node) claimCombine() (combineAttempt, bool) {
 	}
 	n.combineInFlight = true
 	n.metrics.CombineAttempts++
-	return combineAttempt{plan: n.plan, material: n.material, shares: shares}, true
+	return combineAttempt{plan: n.plan, material: n.material, selected: n.selected, shares: shares}, true
 }
 
 // recordCombineStats counts one share subset per sub-batch, which is all that

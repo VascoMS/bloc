@@ -2,11 +2,13 @@ package app
 
 import (
 	"bytes"
+	"math/big"
 	"strings"
 	"testing"
 
 	"bloc-node/internal/app/ethdemo"
 	"bloc-node/internal/app/inclusion"
+	"bloc-node/internal/app/placeholder"
 	"btd/be"
 	"github.com/anthdm/hbbft"
 )
@@ -179,10 +181,7 @@ func TestProtoEnvelopeCodecRoundTripsACSPayloads(t *testing.T) {
 }
 
 func TestInclusionListProtoRoundTrip(t *testing.T) {
-	list := InclusionList{Slot: 9, OperatorID: 2, Items: []EncryptedPlaceholder{
-		testPlaceholder("one", 21000, "100", "0xabc", 0),
-		testPlaceholder("two", 30000, "90", "0xdef", 1),
-	}}
+	list := InclusionList{Slot: 9, OperatorID: 2, Items: [][]byte{testPlaceholder(t, 9, "one", 30000, 100), testPlaceholder(t, 9, "two", 30000, 90)}}
 	list.Hash = inclusion.HashInclusionList(list)
 	data, err := inclusion.EncodeList(list)
 	if err != nil {
@@ -197,47 +196,11 @@ func TestInclusionListProtoRoundTrip(t *testing.T) {
 	}
 }
 
-func TestMergeInclusionListsDeterministicAcrossListOrder(t *testing.T) {
-	a := testPlaceholder("a", 21000, "10", "0xbbb", 1)
-	b := testPlaceholder("b", 21000, "20", "0xaaa", 0)
-	c := testPlaceholder("c", 21000, "20", "0xaaa", 1)
-
-	left := []InclusionList{
-		{Slot: 1, OperatorID: 2, Items: []EncryptedPlaceholder{a, b}},
-		{Slot: 1, OperatorID: 1, Items: []EncryptedPlaceholder{c}},
-	}
-	right := []InclusionList{
-		{Slot: 1, OperatorID: 1, Items: []EncryptedPlaceholder{c}},
-		{Slot: 1, OperatorID: 2, Items: []EncryptedPlaceholder{b, a}},
-	}
-
-	mergedLeft := inclusion.Merge(1, left, BlockspaceConfig{}, 10)
-	mergedRight := inclusion.Merge(1, right, BlockspaceConfig{}, 10)
-
-	if mergedLeft.Hash != mergedRight.Hash {
-		t.Fatalf("merge hash differs: %s != %s", mergedLeft.Hash, mergedRight.Hash)
-	}
-	if len(mergedLeft.Items) != 3 {
-		t.Fatalf("expected 3 items, got %d", len(mergedLeft.Items))
-	}
-	got := []string{mergedLeft.Items[0].Hash, mergedLeft.Items[1].Hash, mergedLeft.Items[2].Hash}
-	want := []string{b.Hash, c.Hash, a.Hash}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Fatalf("item %d hash = %s, want %s", i, got[i], want[i])
-		}
-	}
-}
-
 func TestMergeInclusionListsAppliesGasTxAndBMaxCaps(t *testing.T) {
-	items := []EncryptedPlaceholder{
-		testPlaceholder("a", 30000, "30", "0x1", 0),
-		testPlaceholder("b", 30000, "20", "0x2", 0),
-		testPlaceholder("c", 30000, "10", "0x3", 0),
-	}
+	items := [][]byte{testPlaceholder(t, 7, "a", 30000, 30), testPlaceholder(t, 7, "b", 30000, 20), testPlaceholder(t, 7, "c", 30000, 10)}
 	lists := []InclusionList{{Slot: 7, OperatorID: 0, Items: items}}
 
-	merged := inclusion.Merge(7, lists, BlockspaceConfig{MaxDecryptedGas: 60000, MaxDecryptedTxs: 3}, 2)
+	merged := inclusion.Merge(7, lists, BlockspaceConfig{MaxDecryptedGas: 60000, MaxDecryptedTxs: 3}, 2, 1)
 
 	if len(merged.Items) != 2 {
 		t.Fatalf("selected %d items, want 2", len(merged.Items))
@@ -250,46 +213,8 @@ func TestMergeInclusionListsAppliesGasTxAndBMaxCaps(t *testing.T) {
 	}
 }
 
-func TestMergeInclusionListsDeduplicatesAndSkipsInvalid(t *testing.T) {
-	valid := testPlaceholder("valid", 21000, "1", "0x1", 0)
-	duplicate := valid
-	invalidGas := testPlaceholder("invalid-gas", 0, "2", "0x2", 0)
-	invalidHash := testPlaceholder("invalid-hash", 21000, "3", "0x3", 0)
-	invalidHash.Hash = "deadbeef"
-	invalidFee := testPlaceholder("invalid-fee", 21000, "not-a-number", "0x4", 0)
-
-	merged := inclusion.Merge(1, []InclusionList{
-		{Slot: 1, OperatorID: 0, Items: []EncryptedPlaceholder{valid, invalidGas}},
-		{Slot: 1, OperatorID: 1, Items: []EncryptedPlaceholder{duplicate, invalidHash, invalidFee}},
-	}, BlockspaceConfig{}, 10)
-
-	if len(merged.Items) != 1 {
-		t.Fatalf("selected %d items, want 1", len(merged.Items))
-	}
-	if merged.Items[0].Hash != valid.Hash {
-		t.Fatalf("selected hash = %s, want %s", merged.Items[0].Hash, valid.Hash)
-	}
-}
-
-func TestMergeInclusionListsConflictingDuplicateKeepsFirstWinner(t *testing.T) {
-	first := testPlaceholder("shared", 21000, "10", "0x1", 0)
-	conflicting := first
-	conflicting.Gas = 42000
-
-	merged := inclusion.Merge(1, []InclusionList{
-		{Slot: 1, OperatorID: 0, Items: []EncryptedPlaceholder{first}},
-		{Slot: 1, OperatorID: 1, Items: []EncryptedPlaceholder{conflicting}},
-	}, BlockspaceConfig{}, 10)
-
-	if len(merged.Items) != 1 || merged.Items[0].Gas != first.Gas {
-		t.Fatalf("conflicting duplicate changed first-winner semantics: %+v", merged.Items)
-	}
-}
-
 func TestDecodeAcceptedListsHashesOnlyDuringCanonicalization(t *testing.T) {
-	list := InclusionList{Slot: 3, OperatorID: 2, Items: []EncryptedPlaceholder{
-		testPlaceholder("one", 21000, "7", "0x1", 0),
-	}}
+	list := InclusionList{Slot: 3, OperatorID: 2, Items: [][]byte{testPlaceholder(t, 3, "one", 30000, 7)}}
 	encoded, err := inclusion.EncodeList(list)
 	if err != nil {
 		t.Fatal(err)
@@ -317,13 +242,13 @@ func TestDecodeAcceptedListsRejectsWrongSlotAndOperator(t *testing.T) {
 	}{
 		{
 			name:       "slot",
-			list:       InclusionList{Slot: 4, OperatorID: 2, Items: []EncryptedPlaceholder{testPlaceholder("slot", 21000, "7", "0x1", 0)}},
+			list:       InclusionList{Slot: 4, OperatorID: 2, Items: [][]byte{testPlaceholder(t, 4, "slot", 30000, 7)}},
 			proposerID: 2,
 			want:       "slot 4, expected 3",
 		},
 		{
 			name:       "operator",
-			list:       InclusionList{Slot: 3, OperatorID: 1, Items: []EncryptedPlaceholder{testPlaceholder("operator", 21000, "7", "0x1", 0)}},
+			list:       InclusionList{Slot: 3, OperatorID: 1, Items: [][]byte{testPlaceholder(t, 3, "operator", 30000, 7)}},
 			proposerID: 2,
 			want:       "proposer 2 claims operator 1",
 		},
@@ -354,11 +279,11 @@ func TestHandleACSOutputRejectsWrongSlot(t *testing.T) {
 }
 
 func TestMergeInclusionListsAllowsEmptySelectionUnderGasCap(t *testing.T) {
-	item := testPlaceholder("too-large", 21000, "1", "0x1", 0)
+	item := testPlaceholder(t, 1, "too-large", 30000, 1)
 
 	merged := inclusion.Merge(1, []InclusionList{
-		{Slot: 1, OperatorID: 0, Items: []EncryptedPlaceholder{item}},
-	}, BlockspaceConfig{MaxDecryptedGas: 1}, 10)
+		{Slot: 1, OperatorID: 0, Items: [][]byte{item}},
+	}, BlockspaceConfig{MaxDecryptedGas: 1}, 10, 1)
 
 	if len(merged.Items) != 0 {
 		t.Fatalf("selected %d items, want 0", len(merged.Items))
@@ -404,15 +329,15 @@ func TestMatchingSharesForPlanIgnoresOtherBatchShares(t *testing.T) {
 	}
 }
 
-func testPlaceholder(seed string, gas uint64, fee, from string, nonce uint64) EncryptedPlaceholder {
-	payload := bytes.Repeat([]byte(seed), 4)
-	return EncryptedPlaceholder{
-		Hash:                  hashHex(payload),
-		Ciphertext:            payload,
-		Gas:                   gas,
-		EffectiveFeePerGasWei: fee,
-		From:                  from,
-		Nonce:                 nonce,
-		Kind:                  "placeholder",
+func testPlaceholder(t testing.TB, slot uint64, account string, gas uint64, fee int64) []byte {
+	t.Helper()
+	key, _, err := placeholder.DemoKey(account)
+	if err != nil {
+		t.Fatal(err)
 	}
+	signed, err := placeholder.Sign(placeholder.Request{Slot: slot, TargetGas: gas, FeePerGas: big.NewInt(fee), Ciphertext: []byte(account)}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return signed
 }

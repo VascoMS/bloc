@@ -29,7 +29,7 @@ func TestGenerateEncryptedCorpusPublishesVerifiedArtifactAtomically(t *testing.T
 	if err != nil {
 		t.Fatalf("generate encrypted corpus: %v", err)
 	}
-	if manifest.SchemaVersion != "bloc-encrypted-corpus-v1" || manifest.CiphertextWireVersion != "bte-tx-v2" {
+	if manifest.SchemaVersion != "bloc-encrypted-corpus-v2" || manifest.CiphertextWireVersion != "bte-tx-v2" {
 		t.Fatalf("unexpected versions: %+v", manifest)
 	}
 	if manifest.BMax != 8 || manifest.AvailableCount != 8 || manifest.IndexAssignment != "coordinated-position-v1" {
@@ -410,4 +410,44 @@ func writeEncryptedCorpusTestCluster(t *testing.T, bmax, n, threshold int) (stri
 		}
 	}
 	return clusterPath, identityPath, secretPaths
+}
+
+// The ciphertexts are fixed, but every slot needs its own signed placeholders.
+func TestEncryptedCorpusSignsPlaceholdersForTheRequestedSlot(t *testing.T) {
+	clusterPath, _, secretPaths := writeEncryptedCorpusTestCluster(t, 8, 4, 3)
+	outputPath := filepath.Join(t.TempDir(), "encrypted-corpus.json")
+	manifest, err := GenerateEncryptedCorpus(EncryptedCorpusOptions{
+		PlaintextPath:     filepath.Join("..", "..", "..", "deploy", "docker-compose", "corpus", "mock-targets.jsonl"),
+		ClusterConfigPath: clusterPath, SecretPaths: secretPaths, Limit: 8, OutputPath: outputPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := readReplayCluster(clusterPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cluster, err := newReplayEncryptor(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := NewEncryptedCorpusSource(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []uint64{3, 4, 3} {
+		page, err := source.FetchSlot(t.Context(), slot, 8)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Transactions) != 8 || page.EncryptedPrefixSetID != manifest.EncryptedPrefixSetIDs["8"] {
+			t.Fatalf("slot %d: %d transactions with prefix id %s", slot, len(page.Transactions), page.EncryptedPrefixSetID)
+		}
+		for i, item := range page.Transactions {
+			requireSignedPlaceholder(t, cluster, item, slot)
+			if item.EncryptedPayloadHex != manifest.Candidates[i].CiphertextHex || item.From != manifest.Candidates[i].Transaction.From {
+				t.Fatalf("slot %d changed the ciphertext or account of candidate %d", slot, i)
+			}
+		}
+	}
 }

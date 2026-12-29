@@ -152,12 +152,13 @@ func (*Envelope_Acs) isEnvelope_Payload() {}
 func (*Envelope_Share) isEnvelope_Payload() {}
 
 type WireShare struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	OperatorId    uint64                 `protobuf:"varint,1,opt,name=operator_id,json=operatorId,proto3" json:"operator_id,omitempty"`
-	BatchIdHex    string                 `protobuf:"bytes,2,opt,name=batch_id_hex,json=batchIdHex,proto3" json:"batch_id_hex,omitempty"`
-	SubBatchId    uint64                 `protobuf:"varint,3,opt,name=sub_batch_id,json=subBatchId,proto3" json:"sub_batch_id,omitempty"`
-	PointHex      string                 `protobuf:"bytes,4,opt,name=point_hex,json=pointHex,proto3" json:"point_hex,omitempty"`
-	Proof         []byte                 `protobuf:"bytes,5,opt,name=proof,proto3" json:"proof,omitempty"`
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	OperatorId uint64                 `protobuf:"varint,1,opt,name=operator_id,json=operatorId,proto3" json:"operator_id,omitempty"`
+	BatchIdHex string                 `protobuf:"bytes,2,opt,name=batch_id_hex,json=batchIdHex,proto3" json:"batch_id_hex,omitempty"`
+	SubBatchId uint64                 `protobuf:"varint,3,opt,name=sub_batch_id,json=subBatchId,proto3" json:"sub_batch_id,omitempty"`
+	PointHex   string                 `protobuf:"bytes,4,opt,name=point_hex,json=pointHex,proto3" json:"point_hex,omitempty"`
+	// Chaum-Pedersen proof that point_hex was made with this operator's key.
+	Proof         []byte `protobuf:"bytes,5,opt,name=proof,proto3" json:"proof,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -802,12 +803,14 @@ func (x *ReadyRequest) GetRootHash() []byte {
 }
 
 type InclusionList struct {
-	state         protoimpl.MessageState  `protogen:"open.v1"`
-	Slot          uint64                  `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`
-	OperatorId    uint64                  `protobuf:"varint,2,opt,name=operator_id,json=operatorId,proto3" json:"operator_id,omitempty"`
-	Items         []*EncryptedPlaceholder `protobuf:"bytes,3,rep,name=items,proto3" json:"items,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Slot       uint64                 `protobuf:"varint,1,opt,name=slot,proto3" json:"slot,omitempty"`
+	OperatorId uint64                 `protobuf:"varint,2,opt,name=operator_id,json=operatorId,proto3" json:"operator_id,omitempty"`
+	// Signed Ethereum transactions in canonical binary encoding. Every other
+	// property of an entry is read from the signed bytes.
+	SignedPlaceholders [][]byte `protobuf:"bytes,4,rep,name=signed_placeholders,json=signedPlaceholders,proto3" json:"signed_placeholders,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *InclusionList) Reset() {
@@ -854,103 +857,11 @@ func (x *InclusionList) GetOperatorId() uint64 {
 	return 0
 }
 
-func (x *InclusionList) GetItems() []*EncryptedPlaceholder {
+func (x *InclusionList) GetSignedPlaceholders() [][]byte {
 	if x != nil {
-		return x.Items
+		return x.SignedPlaceholders
 	}
 	return nil
-}
-
-type EncryptedPlaceholder struct {
-	state                 protoimpl.MessageState `protogen:"open.v1"`
-	Hash                  string                 `protobuf:"bytes,1,opt,name=hash,proto3" json:"hash,omitempty"`
-	Ciphertext            []byte                 `protobuf:"bytes,2,opt,name=ciphertext,proto3" json:"ciphertext,omitempty"`
-	Gas                   uint64                 `protobuf:"varint,3,opt,name=gas,proto3" json:"gas,omitempty"`
-	EffectiveFeePerGasWei string                 `protobuf:"bytes,4,opt,name=effective_fee_per_gas_wei,json=effectiveFeePerGasWei,proto3" json:"effective_fee_per_gas_wei,omitempty"`
-	From                  string                 `protobuf:"bytes,5,opt,name=from,proto3" json:"from,omitempty"`
-	Nonce                 uint64                 `protobuf:"varint,6,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	Kind                  string                 `protobuf:"bytes,7,opt,name=kind,proto3" json:"kind,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
-}
-
-func (x *EncryptedPlaceholder) Reset() {
-	*x = EncryptedPlaceholder{}
-	mi := &file_proto_bloc_v1_messages_proto_msgTypes[12]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *EncryptedPlaceholder) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*EncryptedPlaceholder) ProtoMessage() {}
-
-func (x *EncryptedPlaceholder) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_bloc_v1_messages_proto_msgTypes[12]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use EncryptedPlaceholder.ProtoReflect.Descriptor instead.
-func (*EncryptedPlaceholder) Descriptor() ([]byte, []int) {
-	return file_proto_bloc_v1_messages_proto_rawDescGZIP(), []int{12}
-}
-
-func (x *EncryptedPlaceholder) GetHash() string {
-	if x != nil {
-		return x.Hash
-	}
-	return ""
-}
-
-func (x *EncryptedPlaceholder) GetCiphertext() []byte {
-	if x != nil {
-		return x.Ciphertext
-	}
-	return nil
-}
-
-func (x *EncryptedPlaceholder) GetGas() uint64 {
-	if x != nil {
-		return x.Gas
-	}
-	return 0
-}
-
-func (x *EncryptedPlaceholder) GetEffectiveFeePerGasWei() string {
-	if x != nil {
-		return x.EffectiveFeePerGasWei
-	}
-	return ""
-}
-
-func (x *EncryptedPlaceholder) GetFrom() string {
-	if x != nil {
-		return x.From
-	}
-	return ""
-}
-
-func (x *EncryptedPlaceholder) GetNonce() uint64 {
-	if x != nil {
-		return x.Nonce
-	}
-	return 0
-}
-
-func (x *EncryptedPlaceholder) GetKind() string {
-	if x != nil {
-		return x.Kind
-	}
-	return ""
 }
 
 var File_proto_bloc_v1_messages_proto protoreflect.FileDescriptor
@@ -1011,22 +922,12 @@ const file_proto_bloc_v1_messages_proto_rawDesc = "" +
 	"\vEchoRequest\x12+\n" +
 	"\x05proof\x18\x01 \x01(\v2\x15.bloc.v1.ProofRequestR\x05proof\"+\n" +
 	"\fReadyRequest\x12\x1b\n" +
-	"\troot_hash\x18\x01 \x01(\fR\brootHash\"y\n" +
+	"\troot_hash\x18\x01 \x01(\fR\brootHash\"{\n" +
 	"\rInclusionList\x12\x12\n" +
 	"\x04slot\x18\x01 \x01(\x04R\x04slot\x12\x1f\n" +
 	"\voperator_id\x18\x02 \x01(\x04R\n" +
-	"operatorId\x123\n" +
-	"\x05items\x18\x03 \x03(\v2\x1d.bloc.v1.EncryptedPlaceholderR\x05items\"\xd4\x01\n" +
-	"\x14EncryptedPlaceholder\x12\x12\n" +
-	"\x04hash\x18\x01 \x01(\tR\x04hash\x12\x1e\n" +
-	"\n" +
-	"ciphertext\x18\x02 \x01(\fR\n" +
-	"ciphertext\x12\x10\n" +
-	"\x03gas\x18\x03 \x01(\x04R\x03gas\x128\n" +
-	"\x19effective_fee_per_gas_wei\x18\x04 \x01(\tR\x15effectiveFeePerGasWei\x12\x12\n" +
-	"\x04from\x18\x05 \x01(\tR\x04from\x12\x14\n" +
-	"\x05nonce\x18\x06 \x01(\x04R\x05nonce\x12\x12\n" +
-	"\x04kind\x18\a \x01(\tR\x04kindB\x1eZ\x1cbloc-node/internal/pb/blocv1b\x06proto3"
+	"operatorId\x12/\n" +
+	"\x13signed_placeholders\x18\x04 \x03(\fR\x12signedPlaceholdersJ\x04\b\x03\x10\x04B\x1eZ\x1cbloc-node/internal/pb/blocv1b\x06proto3"
 
 var (
 	file_proto_bloc_v1_messages_proto_rawDescOnce sync.Once
@@ -1040,21 +941,20 @@ func file_proto_bloc_v1_messages_proto_rawDescGZIP() []byte {
 	return file_proto_bloc_v1_messages_proto_rawDescData
 }
 
-var file_proto_bloc_v1_messages_proto_msgTypes = make([]protoimpl.MessageInfo, 13)
+var file_proto_bloc_v1_messages_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_proto_bloc_v1_messages_proto_goTypes = []any{
-	(*Envelope)(nil),             // 0: bloc.v1.Envelope
-	(*WireShare)(nil),            // 1: bloc.v1.WireShare
-	(*SlotMessage)(nil),          // 2: bloc.v1.SlotMessage
-	(*ACSMessage)(nil),           // 3: bloc.v1.ACSMessage
-	(*AgreementMessage)(nil),     // 4: bloc.v1.AgreementMessage
-	(*BvalRequest)(nil),          // 5: bloc.v1.BvalRequest
-	(*AuxRequest)(nil),           // 6: bloc.v1.AuxRequest
-	(*BroadcastMessage)(nil),     // 7: bloc.v1.BroadcastMessage
-	(*ProofRequest)(nil),         // 8: bloc.v1.ProofRequest
-	(*EchoRequest)(nil),          // 9: bloc.v1.EchoRequest
-	(*ReadyRequest)(nil),         // 10: bloc.v1.ReadyRequest
-	(*InclusionList)(nil),        // 11: bloc.v1.InclusionList
-	(*EncryptedPlaceholder)(nil), // 12: bloc.v1.EncryptedPlaceholder
+	(*Envelope)(nil),         // 0: bloc.v1.Envelope
+	(*WireShare)(nil),        // 1: bloc.v1.WireShare
+	(*SlotMessage)(nil),      // 2: bloc.v1.SlotMessage
+	(*ACSMessage)(nil),       // 3: bloc.v1.ACSMessage
+	(*AgreementMessage)(nil), // 4: bloc.v1.AgreementMessage
+	(*BvalRequest)(nil),      // 5: bloc.v1.BvalRequest
+	(*AuxRequest)(nil),       // 6: bloc.v1.AuxRequest
+	(*BroadcastMessage)(nil), // 7: bloc.v1.BroadcastMessage
+	(*ProofRequest)(nil),     // 8: bloc.v1.ProofRequest
+	(*EchoRequest)(nil),      // 9: bloc.v1.EchoRequest
+	(*ReadyRequest)(nil),     // 10: bloc.v1.ReadyRequest
+	(*InclusionList)(nil),    // 11: bloc.v1.InclusionList
 }
 var file_proto_bloc_v1_messages_proto_depIdxs = []int32{
 	2,  // 0: bloc.v1.Envelope.acs:type_name -> bloc.v1.SlotMessage
@@ -1068,12 +968,11 @@ var file_proto_bloc_v1_messages_proto_depIdxs = []int32{
 	9,  // 8: bloc.v1.BroadcastMessage.echo:type_name -> bloc.v1.EchoRequest
 	10, // 9: bloc.v1.BroadcastMessage.ready:type_name -> bloc.v1.ReadyRequest
 	8,  // 10: bloc.v1.EchoRequest.proof:type_name -> bloc.v1.ProofRequest
-	12, // 11: bloc.v1.InclusionList.items:type_name -> bloc.v1.EncryptedPlaceholder
-	12, // [12:12] is the sub-list for method output_type
-	12, // [12:12] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	11, // [11:11] is the sub-list for method output_type
+	11, // [11:11] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_proto_bloc_v1_messages_proto_init() }
@@ -1104,7 +1003,7 @@ func file_proto_bloc_v1_messages_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_bloc_v1_messages_proto_rawDesc), len(file_proto_bloc_v1_messages_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   13,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

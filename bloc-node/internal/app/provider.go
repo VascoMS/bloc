@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -13,36 +15,44 @@ import (
 	"btd/be"
 )
 
-// buildInclusionList loads the node's proposal from the configured provider.
+// buildInclusionList loads the node's proposal from the configured provider and
+// leaves out placeholders that the other nodes would not accept.
 func (n *Node) buildInclusionList() (InclusionList, error) {
+	var list InclusionList
 	switch n.cfg.Provider.Mode {
 	case "", "direct":
 		n.mu.Lock()
-		items := append([]EncryptedPlaceholder(nil), n.pending...)
+		list = InclusionList{Slot: n.id, OperatorID: n.self.ID, Items: slices.Clone(n.pending)}
 		n.mu.Unlock()
-		list := InclusionList{Slot: n.id, OperatorID: n.self.ID, Items: items}
-		list.Hash = inclusion.HashInclusionList(list)
-		return n.validateProviderProposal(list)
 	case "mempool-http":
-		list, err := n.fetchMempoolInclusionList()
-		if err != nil {
+		var err error
+		if list, err = n.fetchMempoolInclusionList(); err != nil {
 			return InclusionList{}, err
 		}
-		return n.validateProviderProposal(list)
 	default:
 		return InclusionList{}, fmt.Errorf("unknown inclusion-list provider %q", n.cfg.Provider.Mode)
 	}
+	if err := n.validateProviderProposal(list); err != nil {
+		return InclusionList{}, err
+	}
+	var rejected []error
+	list.Items, rejected = inclusion.KeepValid(n.id, list.Items, n.cfg.Limits.MaxDecodeWorkers)
+	for _, reason := range rejected {
+		log.Printf("event=placeholder_rejected node_id=%d slot=%d reason=%q", n.self.ID, n.id, reason)
+	}
+	if n.cfg.Provider.RequireExactCount && len(rejected) > 0 {
+		return InclusionList{}, fmt.Errorf("mempool returned %d invalid placeholders: %w", len(rejected), rejected[0])
+	}
+	list.Hash = inclusion.HashInclusionList(list)
+	return list, nil
 }
 
-func (n *Node) validateProviderProposal(list InclusionList) (InclusionList, error) {
+func (n *Node) validateProviderProposal(list InclusionList) error {
 	encoded, err := inclusion.EncodeList(list)
 	if err != nil {
-		return InclusionList{}, err
+		return err
 	}
-	if err := validateProposalBounds(len(list.Items), len(encoded), n.cfg); err != nil {
-		return InclusionList{}, err
-	}
-	return list, nil
+	return validateProposalBounds(len(list.Items), len(encoded), n.cfg)
 }
 
 // fetchMempoolInclusionList adapts the standalone mempool-il HTTP response into
@@ -93,15 +103,9 @@ func (n *Node) fetchMempoolInclusionListContext(ctx context.Context) (InclusionL
 		AvailableCount          int    `json:"available_count"`
 		ReturnedCount           int    `json:"returned_count"`
 		Items                   []struct {
-			Hash                   string `json:"hash"`
-			EncryptedPayloadHex    string `json:"encrypted_payload_hex"`
-			CiphertextHex          string `json:"ciphertext_hex"`
-			PlaceholderEnvelopeHex string `json:"placeholder_envelope_hex"`
-			Gas                    uint64 `json:"gas"`
-			EffectiveFeePerGasWei  string `json:"effective_fee_per_gas_wei"`
-			From                   string `json:"from"`
-			Nonce                  uint64 `json:"nonce"`
-			Kind                   string `json:"kind"`
+			Hash                 string `json:"hash"`
+			Kind                 string `json:"kind"`
+			SignedPlaceholderHex string `json:"signed_placeholder_hex"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(body, &remote); err != nil {
@@ -115,7 +119,7 @@ func (n *Node) fetchMempoolInclusionListContext(ctx context.Context) (InclusionL
 		return InclusionList{}, fmt.Errorf("mempool inclusion-list omitted encrypted corpus provenance")
 	}
 	if remote.SchemaVersion != "" {
-		if remote.SchemaVersion != "bloc-encrypted-corpus-v1" {
+		if remote.SchemaVersion != "bloc-encrypted-corpus-v2" {
 			return InclusionList{}, fmt.Errorf("unsupported encrypted corpus schema %q", remote.SchemaVersion)
 		}
 		if remote.CiphertextWireVersion != be.LibraryVersion {
@@ -148,48 +152,16 @@ func (n *Node) fetchMempoolInclusionListContext(ctx context.Context) (InclusionL
 			}
 		}
 	}
-	items := make([]EncryptedPlaceholder, 0, len(remote.Items))
+	items := make([][]byte, 0, len(remote.Items))
 	for _, in := range remote.Items {
 		if in.Kind != "" && in.Kind != "placeholder" {
 			continue
 		}
-		hexPayload := in.EncryptedPayloadHex
-		strictHex := hexPayload != ""
-		if hexPayload == "" {
-			hexPayload = in.CiphertextHex
-			strictHex = hexPayload != ""
-		}
-		if hexPayload == "" {
-			hexPayload = in.PlaceholderEnvelopeHex
-		}
-		if hexPayload == "" {
-			continue
-		}
-		var payload []byte
-		var err error
-		if strictHex {
-			payload, err = decodeHexStrict(hexPayload)
-		} else {
-			payload, err = decodeHexMaybe(hexPayload)
-		}
+		signed, err := decodeHexStrict(in.SignedPlaceholderHex)
 		if err != nil {
 			return InclusionList{}, fmt.Errorf("decode mempool item %s: %w", in.Hash, err)
 		}
-		if in.EffectiveFeePerGasWei == "" {
-			in.EffectiveFeePerGasWei = "0"
-		}
-		if in.Kind == "" {
-			in.Kind = "placeholder"
-		}
-		items = append(items, EncryptedPlaceholder{
-			Hash:                  hashHex(payload),
-			Ciphertext:            payload,
-			Gas:                   in.Gas,
-			EffectiveFeePerGasWei: in.EffectiveFeePerGasWei,
-			From:                  strings.ToLower(in.From),
-			Nonce:                 in.Nonce,
-			Kind:                  in.Kind,
-		})
+		items = append(items, signed)
 	}
 	if remote.SchemaVersion != "" && remote.ReturnedCount != len(items) {
 		return InclusionList{}, fmt.Errorf("mempool returned count %d does not match decoded items %d", remote.ReturnedCount, len(items))
@@ -200,7 +172,5 @@ func (n *Node) fetchMempoolInclusionListContext(ctx context.Context) (InclusionL
 	if n.cfg.Provider.RequireExactCount && proposalLimit > 0 && len(items) != proposalLimit {
 		return InclusionList{}, fmt.Errorf("mempool returned %d items, require exact proposal limit %d", len(items), proposalLimit)
 	}
-	list := InclusionList{Slot: n.id, OperatorID: n.self.ID, Items: items}
-	list.Hash = inclusion.HashInclusionList(list)
-	return list, nil
+	return InclusionList{Slot: n.id, OperatorID: n.self.ID, Items: items}, nil
 }

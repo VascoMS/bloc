@@ -3,6 +3,7 @@ package mempool
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/ethereum/go-ethereum/core/types"
 )
 
 type RPCClient struct {
@@ -59,6 +62,36 @@ type rpcTx struct {
 	GasPrice          string `json:"gasPrice"`
 	MaxFeePerGas      string `json:"maxFeePerGas"`
 	MaxPriorityFeeGas string `json:"maxPriorityFeePerGas"`
+
+	source json.RawMessage
+}
+
+// UnmarshalJSON keeps the source object, because a placeholder's signed bytes
+// have to be rebuilt from fields that rpcTx does not name.
+func (t *rpcTx) UnmarshalJSON(data []byte) error {
+	type fields rpcTx
+	if err := json.Unmarshal(data, (*fields)(t)); err != nil {
+		return err
+	}
+	t.source = bytes.Clone(data)
+	return nil
+}
+
+// signedPlaceholder returns the signed bytes of a placeholder transaction, or ""
+// for any other transaction and for one that does not decode.
+func (t rpcTx) signedPlaceholder() string {
+	if _, err := ParsePlaceholderCalldata(t.Input); err != nil {
+		return ""
+	}
+	var tx types.Transaction
+	if err := tx.UnmarshalJSON(t.source); err != nil {
+		return ""
+	}
+	raw, err := tx.MarshalBinary()
+	if err != nil {
+		return ""
+	}
+	return "0x" + hex.EncodeToString(raw)
 }
 
 func (c *RPCClient) TxpoolContent(ctx context.Context) ([]Transaction, error) {
@@ -149,6 +182,7 @@ func normalizeTx(raw rpcTx, queued bool) (Transaction, error) {
 		MaxFeePerGasWei:   parseHexBig(raw.MaxFeePerGas),
 		MaxPriorityFeeWei: parseHexBig(raw.MaxPriorityFeeGas),
 		IsQueued:          queued,
+		PlaceholderTxRaw:  raw.signedPlaceholder(),
 	}, nil
 }
 

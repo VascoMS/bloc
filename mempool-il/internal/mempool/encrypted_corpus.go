@@ -7,22 +7,27 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"btd/be"
 	"btd/curves"
+	"github.com/ethereum/go-ethereum/common"
 	"go.dedis.ch/kyber/v4/pairing/bls12381/kilic"
 	"go.dedis.ch/kyber/v4/share"
 )
 
 const (
-	encryptedCorpusSchemaVersion = "bloc-encrypted-corpus-v1"
+	encryptedCorpusSchemaVersion = "bloc-encrypted-corpus-v2"
 	coordinatedIndexAssignment   = "coordinated-position-v1"
 )
 
@@ -106,6 +111,10 @@ type encryptedCorpusSecret struct {
 
 type EncryptedCorpusSource struct {
 	manifest *EncryptedCorpusManifest
+
+	mu         sync.Mutex
+	signedSlot uint64
+	signed     []Transaction
 }
 
 func NewEncryptedCorpusSource(path string) (*EncryptedCorpusSource, error) {
@@ -132,9 +141,9 @@ func (source *EncryptedCorpusSource) FetchSlot(_ context.Context, slot uint64, l
 	if returned > source.manifest.AvailableCount {
 		returned = source.manifest.AvailableCount
 	}
-	transactions := make([]Transaction, returned)
-	for i := 0; i < returned; i++ {
-		transactions[i] = cloneCorpusTransaction(source.manifest.Candidates[i].Transaction)
+	transactions, err := source.signForSlot(slot, returned)
+	if err != nil {
+		return SlotPage{}, err
 	}
 	return SlotPage{
 		SchemaVersion:           source.manifest.SchemaVersion,
@@ -149,6 +158,54 @@ func (source *EncryptedCorpusSource) FetchSlot(_ context.Context, slot uint64, l
 		ReturnedCount:           returned,
 		Transactions:            transactions,
 	}, nil
+}
+
+// signForSlot returns the first candidates with placeholders signed for the slot.
+// The ciphertexts and accounts stay fixed. Several nodes may ask for one slot, so
+// the latest one is kept.
+func (source *EncryptedCorpusSource) signForSlot(slot uint64, count int) ([]Transaction, error) {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	if source.signedSlot != slot || len(source.signed) < count {
+		signed := make([]Transaction, count)
+		errs := make([]error, count)
+		var next atomic.Int64
+		var workers sync.WaitGroup
+		for range min(count, runtime.GOMAXPROCS(0)) {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				for i := int(next.Add(1) - 1); i < count; i = int(next.Add(1) - 1) {
+					signed[i], errs[i] = source.manifest.Candidates[i].signForSlot(slot)
+				}
+			}()
+		}
+		workers.Wait()
+		if err := errors.Join(errs...); err != nil {
+			return nil, err
+		}
+		source.signedSlot, source.signed = slot, signed
+	}
+	out := make([]Transaction, count)
+	for i := range out {
+		out[i] = cloneCorpusTransaction(source.signed[i])
+	}
+	return out, nil
+}
+
+func (candidate EncryptedCorpusCandidate) signForSlot(slot uint64) (Transaction, error) {
+	template := candidate.Transaction
+	if template.Placeholder == nil {
+		return Transaction{}, fmt.Errorf("candidate %d has no placeholder", candidate.Position)
+	}
+	ciphertext, err := decodeHexStrict(candidate.CiphertextHex)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("candidate %d ciphertext: %w", candidate.Position, err)
+	}
+	return buildMockPlaceholderFromCiphertext(parsedTargetTx{Summary: txSummary{
+		Hash: candidate.TargetTxHash, Gas: template.Placeholder.RequestedGas, EffectiveFeePerGasWei: candidate.EffectiveFeePerGasWei,
+		Type: template.TargetTxType, SizeBytes: candidate.TargetTxSizeBytes,
+	}}, candidate.Position, slot, ciphertext)
 }
 
 func cloneCorpusTransaction(transaction Transaction) Transaction {
@@ -228,10 +285,9 @@ func GenerateEncryptedCorpus(options EncryptedCorpusOptions) (*EncryptedCorpusMa
 		}
 	}
 
-	ciphertexts := make([]be.Ciphertext, 0, options.Limit)
 	for position, target := range targets[:options.Limit] {
 		index := position % clusterConfig.BMax
-		ct, encryptErr := cluster.EncryptTx(target.Raw, index)
+		ct, encryptErr := encryptForMockAccount(cluster, target.Raw, position, clusterConfig.BMax)
 		if encryptErr != nil {
 			return nil, fmt.Errorf("encrypt target %d: %w", position, encryptErr)
 		}
@@ -239,7 +295,9 @@ func GenerateEncryptedCorpus(options EncryptedCorpusOptions) (*EncryptedCorpusMa
 		if marshalErr != nil {
 			return nil, fmt.Errorf("marshal target %d: %w", position, marshalErr)
 		}
-		item, placeholderErr := buildMockPlaceholderFromCiphertext(target, position, encoded)
+		// The slot is not known yet, so this template targets slot 0 and FetchSlot
+		// signs the real placeholder.
+		item, placeholderErr := buildMockPlaceholderFromCiphertext(target, position, 0, encoded)
 		if placeholderErr != nil {
 			return nil, fmt.Errorf("build placeholder %d: %w", position, placeholderErr)
 		}
@@ -255,9 +313,8 @@ func GenerateEncryptedCorpus(options EncryptedCorpusOptions) (*EncryptedCorpusMa
 			EffectiveFeePerGasWei: item.EffectiveFeePerGas().String(),
 			Transaction:           item,
 		})
-		ciphertexts = append(ciphertexts, ct)
 	}
-	if err := selfCheckEncryptedCorpus(cluster, ciphertexts, targets[:options.Limit]); err != nil {
+	if err := selfCheckEncryptedCorpus(cluster, manifest.Candidates, targets[:options.Limit]); err != nil {
 		return nil, err
 	}
 	for _, prefix := range protocolWorkloadPrefixes {
@@ -445,8 +502,23 @@ func newReplayClusterWithSecrets(cluster replayCluster, secretPaths []string) (*
 	return be.NewClusterBTEFromShares(btd, pk, shares, cluster.N, cluster.Threshold)
 }
 
-func selfCheckEncryptedCorpus(cluster *be.ClusterBTE, ciphertexts []be.Ciphertext, targets []parsedTargetTx) error {
-	plan, err := cluster.PlanBatch(ciphertexts)
+func selfCheckEncryptedCorpus(cluster *be.ClusterBTE, candidates []EncryptedCorpusCandidate, targets []parsedTargetTx) error {
+	encoded, senders := make([][]byte, len(candidates)), make([][]byte, len(candidates))
+	for i, candidate := range candidates {
+		var err error
+		if encoded[i], err = decodeHexStrict(candidate.CiphertextHex); err != nil {
+			return err
+		}
+		senders[i] = common.HexToAddress(candidate.Transaction.From).Bytes()
+	}
+	admitted, rejected, _, err := cluster.AdmitBatchBounded(encoded, senders, be.DecodeOptions{MaxWorkers: runtime.GOMAXPROCS(0)})
+	if err != nil {
+		return err
+	}
+	if err := errors.Join(rejected...); err != nil {
+		return fmt.Errorf("verify encrypted corpus proofs: %w", err)
+	}
+	plan, err := cluster.PlanDecodedBatch(admitted)
 	if err != nil {
 		return err
 	}
@@ -455,7 +527,7 @@ func selfCheckEncryptedCorpus(cluster *be.ClusterBTE, ciphertexts []be.Ciphertex
 		for _, secret := range cluster.Shares {
 			candidate, shareErr := cluster.MakeShare(secret, plan, subBatchID)
 			if shareErr != nil {
-				return fmt.Errorf("verify proof for sub-batch %d: %w", subBatchID, shareErr)
+				return fmt.Errorf("make share for sub-batch %d: %w", subBatchID, shareErr)
 			}
 			decryptionShares = append(decryptionShares, candidate)
 		}

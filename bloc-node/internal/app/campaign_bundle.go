@@ -294,7 +294,7 @@ func validateFinalCampaignBundle(identity campaignIdentity, corpus corpusProvena
 	if identity.Blockspace.MaxDecryptedTxs != identity.BMax {
 		return fmt.Errorf("final campaign blockspace must allow exactly BMax transactions")
 	}
-	if corpus.SchemaVersion != "bloc-encrypted-corpus-v1" || corpus.CiphertextWireVersion != be.LibraryVersion {
+	if corpus.SchemaVersion != "bloc-encrypted-corpus-v2" || corpus.CiphertextWireVersion != be.LibraryVersion {
 		return fmt.Errorf("invalid campaign corpus schema or wire version")
 	}
 	if indexAssignment != "coordinated-position-v1" {

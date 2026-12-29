@@ -108,7 +108,11 @@ a secret whose cluster or operator identity does not match.
    ciphertext to the same `k` and encryption randomness; and
 6. Fiat-Shamir hashes the v2 capsule domain, BTE domain/`BMax`, selected CRS
    point, public key, proof commitments, index, padded message, punctured key,
-   and ElGamal points.
+   ElGamal points, and an optional caller context.
+
+`EncryptTxFor` sets that context, for example to the submitting address. A copy
+presented with another context fails the proof. `EncryptTx` uses none and gives the
+same hash input as before.
 
 `VerifyCT` checks index bounds and the three proof equations. `AdmitBatchBounded`
 checks proofs while decoding and marks the batch, so share generation and combine
@@ -183,8 +187,8 @@ Validation covers:
 - standard GCM nonce and minimum payload shape; and
 - canonical end-of-input for both encodings.
 
-`AdmitBatchBounded(encoded, options)` applies the same parsing plus `VerifyCT`
-to every item, keeps the valid ones in input order, and returns one error or nil
+`AdmitBatchBounded(encoded, contexts, options)` applies the same parsing plus the
+capsule-proof check, for each item's expected context, keeps the valid ones in input order, and returns one error or nil
 per input. `BatchID` then covers only the admitted items.
 
 After every item succeeds, `DecodedBatch` calculates `BatchID` directly from
@@ -410,7 +414,8 @@ Implementation-specific adaptations and deviations are:
 - canonical/malformed decoder fuzz seeds.
 
 `be/share_proof_test.go` covers proof round trips, wrong points, proofs reused
-across batch/sub-batch/operator, verification-key checks, and admission.
+across batch/sub-batch/operator, verification-key checks, admission, and
+ciphertexts copied from another sender.
 
 `elgamal/elgamal_test.go` covers threshold ElGamal. The inherited root benchmark
 file covers normal and optimization comparison surfaces; cluster benchmarks

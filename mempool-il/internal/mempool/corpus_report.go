@@ -142,7 +142,7 @@ func measureClientOverhead(target parsedTargetTx, index int, slot uint64, cluste
 		return ClientOverheadRow{}, err
 	}
 
-	placeholder, err := buildMockPlaceholderFromCiphertext(target, index, encodedCiphertext)
+	placeholder, err := buildMockPlaceholderFromCiphertext(target, index, slot, encodedCiphertext)
 	if err != nil {
 		return ClientOverheadRow{}, err
 	}

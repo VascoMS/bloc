@@ -157,7 +157,7 @@ timed slot. The direct evaluator `/tx` path remains development scaffolding.
 | Ciphertext decode and plan | BTE | Ordered canonical ciphertext bytes | Immutable decoded batch, `BatchID`, `alpha`, and deterministic sub-batches | None | A ciphertext that does not parse or whose validity proof fails is dropped before planning and not refilled; an empty remainder completes successfully |
 | Share generation | BTE plus `bloc-node` | Secret share and one planned sub-batch | `DecryptionShare(operator, BatchID, subBatchID, point, proof)` | Direct share envelopes | Share generation error fails the slot; configured withholding sends nothing |
 | Threshold combine | BTE | Plan and candidate shares | Raw plaintext bytes restored to original positions | None | Requires threshold proven shares per sub-batch and combines each sub-batch once; a transaction that still does not open is discarded as a per-item error |
-| Materialization | `bloc-node` | Ordered raw bytes | `MaterializedTransactionSet` and `Result` | HTTP result/metrics only | Invalid Ethereum bytes are currently reported per item while the slot still completes |
+| Materialization | `bloc-node` | Ordered raw bytes | `MaterializedTransactionSet` and `Result` | HTTP result/metrics only | A transaction that does not open or match its placeholder is reported per item, the placeholder is recorded as kept, and the slot still completes |
 
 ## Canonical Identities And Ordering
 
@@ -165,17 +165,17 @@ Several different hashes exist and are not interchangeable:
 
 | Identity | Definition | Owner |
 | --- | --- | --- |
-| Placeholder hash | SHA-256 of canonical BTE ciphertext bytes in `bloc-node` | Proposal and merge input |
+| Placeholder hash | Ethereum transaction hash of the signed placeholder | `bloc-node/internal/app/placeholder` |
 | Inclusion-list hash | SHA-256 of canonical JSON containing slot, operator, and items; the hash field itself is excluded | `bloc-node/internal/app/inclusion` |
 | Agreed-set hash | SHA-256 of canonical JSON over lists sorted by list hash then operator ID | `bloc-node/internal/app/inclusion` |
-| Merged-set hash | SHA-256 of canonical JSON over slot, selected ordered items, and selected gas | `bloc-node/internal/app/inclusion` |
+| Merged-set hash | SHA-256 over slot, selected ordered placeholders, and selected gas | `bloc-node/internal/app/inclusion` |
 | `BatchID` | SHA-256 over library version and length-prefixed canonical ciphertext encodings in selected order | BTE |
 | Corpus identities | SHA-256 identities for the plaintext master/prefixes and encrypted corpus/prefixes | Offline corpus manifest and evaluator evidence |
 
 ACS output is first ordered by proposer ID by the slot adapter. `bloc-node` then
 recomputes list identities and sorts accepted lists by list hash and operator ID
 before hashing the agreed set. Merge orders valid candidates by effective fee
-descending, sender ascending, nonce ascending, and ciphertext hash ascending,
+descending, then signed bytes, keeps one placeholder per account, and
 then applies the configured transaction, gas, and `BMax` bounds and an equal
 quota of places and gas per accepted list. The resulting order is the
 only input order used to compute `BatchID` and original positions.
@@ -228,7 +228,20 @@ only input order used to compute `BatchID` and original positions.
   the proven key is discarded after combining. Each rule depends only on agreed
   bytes and shared config, so correct nodes drop the same items. Dropped items
   are not replaced from skipped candidates.
-- **Equal quota per accepted list:** self-declared fees and gas cannot let one
+- **Signed placeholders:** a list entry is only the signed Ethereum transaction
+  that carries the ciphertext. Every node reads sender, gas, and fee from it, so
+  an operator cannot change them for another user's transaction. The placeholder
+  sends ETH worth at least its reserved gas times its maximum fee to a penalty
+  contract, and only counts in its target slot.
+- **Ciphertext bound to its sender:** the capsule proof covers the address that
+  signed the placeholder. A ciphertext copied into another account's placeholder
+  is dropped before decryption, so it is never revealed that way.
+- **A placeholder stays unless its transaction replaces it:** after decryption
+  the transaction must match the hash and gas limit its placeholder promised.
+  Otherwise the result records the placeholder and its penalty. No contract
+  exists yet and nothing is charged; account balance, base fee, and the sender
+  and nonce of the decrypted transaction are not checked.
+- **Equal quota per accepted list:** high fees and gas cannot let one
   operator fill the batch. Each accepted list can use at most its equal part of
   the places and gas, and unused quota is not lent. At most `F` of at least
   `2F+1` accepted lists are corrupt, so garbage they list stays a minority of a

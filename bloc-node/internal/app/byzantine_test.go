@@ -2,15 +2,20 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"math/big"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
+	"bloc-node/internal/app/ethdemo"
 	"bloc-node/internal/app/inclusion"
+	"bloc-node/internal/app/placeholder"
 	"btd/be"
 	"github.com/anthdm/hbbft"
+	ethcrypto "github.com/ethereum/go-ethereum/crypto"
 )
 
 // These tests drive one honest operator (0) of a four-operator cluster in which
@@ -45,9 +50,32 @@ func newByzantineFixture(t *testing.T) *byzantineFixture {
 	return fixture
 }
 
-func (f *byzantineFixture) item(text string, index int, fee int, change func(*be.Ciphertext)) EncryptedPlaceholder {
+// demoTx returns the signed Ethereum transaction that a test names by text.
+func demoTx(t testing.TB, text string) ([]byte, ethdemo.Summary) {
+	t.Helper()
+	seed := int(binary.BigEndian.Uint32(ethcrypto.Keccak256([]byte(text))))
+	raw, summary, err := ethdemo.Generate(seed, 0, 21_000, "10", seed, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw, summary
+}
+
+// item signs a correct placeholder for the transaction named text, except for the
+// given change to its ciphertext.
+func (f *byzantineFixture) item(text string, index int, fee int, change func(*be.Ciphertext)) []byte {
 	f.t.Helper()
-	ciphertext, err := f.node.cluster.EncryptTx([]byte(text), index)
+	raw, _ := demoTx(f.t, text)
+	return f.sign(text, fee, f.request(text, raw, index, change))
+}
+
+func (f *byzantineFixture) request(account string, raw []byte, index int, change func(*be.Ciphertext)) placeholder.Request {
+	f.t.Helper()
+	_, address, err := placeholder.DemoKey(account)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	ciphertext, err := f.node.cluster.EncryptTxFor(raw, index, address.Bytes())
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -58,10 +86,41 @@ func (f *byzantineFixture) item(text string, index int, fee int, change func(*be
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	return EncryptedPlaceholder{Ciphertext: encoded, Gas: 21_000, EffectiveFeePerGasWei: fmt.Sprint(fee), From: text, Kind: "placeholder"}
+	return placeholder.Request{Slot: 1, TargetHash: ethcrypto.Keccak256Hash(raw), TargetGas: 21_000, Ciphertext: encoded}
 }
 
-func (f *byzantineFixture) accept(operator uint64, items ...EncryptedPlaceholder) {
+func (f *byzantineFixture) sign(account string, fee int, request placeholder.Request) []byte {
+	f.t.Helper()
+	key, _, err := placeholder.DemoKey(account)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	request.FeePerGas = big.NewInt(int64(fee))
+	signed, err := placeholder.Sign(request, key)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return signed
+}
+
+// requireKept checks which placeholders stay in the block, by account.
+func (f *byzantineFixture) requireKept(result *Result, want map[string]string) {
+	f.t.Helper()
+	kept := result.Materialized.KeptPlaceholders
+	if len(kept) != len(want) || result.Metrics.KeptPlaceholders != len(want) {
+		f.t.Fatalf("kept placeholders = %+v (metric %d), want %v", kept, result.Metrics.KeptPlaceholders, want)
+	}
+	for account, reason := range want {
+		_, address, _ := placeholder.DemoKey(account)
+		if !slices.ContainsFunc(kept, func(entry KeptPlaceholder) bool {
+			return entry.From == address.Hex() && entry.Reason == reason && entry.Hash != "" && entry.PenaltyWei != "" && entry.PenaltyWei != "0"
+		}) {
+			f.t.Fatalf("no placeholder of %s kept for %s: %+v", account, reason, kept)
+		}
+	}
+}
+
+func (f *byzantineFixture) accept(operator uint64, items ...[]byte) {
 	f.t.Helper()
 	encoded, err := inclusion.EncodeList(InclusionList{Slot: 1, OperatorID: operator, Items: items})
 	if err != nil {
@@ -121,14 +180,15 @@ func (f *byzantineFixture) requireResult(want ...string) *Result {
 		f.t.Fatal("slot has no result")
 	}
 	var got []string
-	for _, hash := range f.node.result.Materialized.PlaintextHashes {
+	for _, hash := range f.node.result.Materialized.EthereumTxHashes {
 		if hash != "" {
 			got = append(got, hash)
 		}
 	}
 	var wantHashes []string
 	for _, text := range want {
-		wantHashes = append(wantHashes, hashHex([]byte(text)))
+		_, summary := demoTx(f.t, text)
+		wantHashes = append(wantHashes, summary.Hash)
 	}
 	slices.Sort(got)
 	slices.Sort(wantHashes)
@@ -136,8 +196,8 @@ func (f *byzantineFixture) requireResult(want ...string) *Result {
 		f.t.Fatalf("decrypted %d transactions, want %v", len(got), want)
 	}
 	material := f.node.result.Materialized
-	if len(material.EncryptedHashes) != len(material.PlaintextHashes) {
-		f.t.Fatalf("%d encrypted hashes for %d results", len(material.EncryptedHashes), len(material.PlaintextHashes))
+	if len(material.PlaceholderHashes) != len(material.PlaintextHashes) {
+		f.t.Fatalf("%d placeholder hashes for %d results", len(material.PlaceholderHashes), len(material.PlaintextHashes))
 	}
 	return f.node.result
 }
@@ -222,12 +282,12 @@ func (f *byzantineFixture) expectedPlan() be.BatchPlan {
 	if len(dropped) != 0 {
 		f.t.Fatal(dropped)
 	}
-	merged := inclusion.Merge(1, lists, f.node.cfg.Blockspace, f.node.cfg.BMax)
-	encoded := make([][]byte, len(merged.Items))
+	merged := inclusion.Merge(1, lists, f.node.cfg.Blockspace, f.node.cfg.BMax, 1)
+	encoded, senders := make([][]byte, len(merged.Items)), make([][]byte, len(merged.Items))
 	for i, item := range merged.Items {
-		encoded[i] = item.Ciphertext
+		encoded[i], senders[i] = item.Ciphertext, item.From.Bytes()
 	}
-	decoded, err := f.node.cluster.DecodeBatch(encoded)
+	decoded, _, _, err := f.node.cluster.AdmitBatchBounded(encoded, senders, be.DecodeOptions{})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -239,10 +299,7 @@ func (f *byzantineFixture) expectedPlan() be.BatchPlan {
 }
 
 func TestSlotDropsAnUnusableList(t *testing.T) {
-	tooMany := make([]EncryptedPlaceholder, 9)
-	for i := range tooMany {
-		tooMany[i] = EncryptedPlaceholder{Ciphertext: []byte{byte(i + 1)}, Gas: 21_000, EffectiveFeePerGasWei: "9"}
-	}
+	tooMany := make([][]byte, 9)
 	encode := func(list InclusionList) []byte {
 		encoded, err := inclusion.EncodeList(list)
 		if err != nil {
@@ -271,20 +328,24 @@ func TestSlotDropsAnUnusableList(t *testing.T) {
 	}
 }
 
+func (f *byzantineFixture) malformed(account string) []byte {
+	return f.sign(account, 9, placeholder.Request{Slot: 1, TargetGas: 21_000, Ciphertext: []byte("not a ciphertext")})
+}
+
 func TestSlotDropsMalformedCiphertextsBeforePlanning(t *testing.T) {
 	f := newByzantineFixture(t)
-	malformed := EncryptedPlaceholder{Ciphertext: []byte("not a ciphertext"), Gas: 21_000, EffectiveFeePerGasWei: "9", From: "0x00"}
 	badProof := f.item("bad-proof", 3, 8, func(ciphertext *be.Ciphertext) {
 		ciphertext.Capsule.C.B = ciphertext.Capsule.C.A
 	})
-	f.accept(3, malformed, badProof)
+	f.accept(3, f.malformed("malformed"), badProof)
 	f.decide()
 	f.deliver(f.shares(1, f.node.plan))
 	f.deliver(f.shares(2, f.node.plan))
 	result := f.requireResult(honestTexts...)
-	if result.Metrics.RejectedCiphertexts != 2 || result.Metrics.SelectedCiphertexts != 3 || result.Metrics.SelectedGas != 63_000 {
-		t.Fatalf("rejected=%d selected=%d gas=%d", result.Metrics.RejectedCiphertexts, result.Metrics.SelectedCiphertexts, result.Metrics.SelectedGas)
+	if result.Metrics.RejectedCiphertexts != 2 || result.Metrics.SelectedCiphertexts != 3 {
+		t.Fatalf("rejected=%d selected=%d", result.Metrics.RejectedCiphertexts, result.Metrics.SelectedCiphertexts)
 	}
+	f.requireKept(result, map[string]string{"malformed": keptInvalidEncryption, "bad-proof": keptInvalidEncryption})
 
 	honest := newByzantineFixture(t)
 	honest.batches = f.batches[:3]
@@ -299,12 +360,13 @@ func TestSlotDropsMalformedCiphertextsBeforePlanning(t *testing.T) {
 func TestSlotCompletesEmptyWhenEveryCiphertextIsMalformed(t *testing.T) {
 	f := newByzantineFixture(t)
 	f.batches = nil
-	f.accept(3, EncryptedPlaceholder{Ciphertext: []byte("not a ciphertext"), Gas: 21_000, EffectiveFeePerGasWei: "9"})
+	f.accept(3, f.malformed("malformed"))
 	f.decide()
 	result := f.requireResult()
 	if result.Metrics.RejectedCiphertexts != 1 || result.Ciphertexts != 0 {
 		t.Fatalf("rejected=%d ciphertexts=%d", result.Metrics.RejectedCiphertexts, result.Ciphertexts)
 	}
+	f.requireKept(result, map[string]string{"malformed": keptInvalidEncryption})
 }
 
 // The payload looks valid until it is decrypted, whether or not operator 3 also
@@ -329,6 +391,7 @@ func TestSlotDiscardsOnlyAnUndecryptablePayload(t *testing.T) {
 			if !strings.HasPrefix(result.Plaintexts[0], "ERROR:") {
 				t.Fatalf("discarded position = %q", result.Plaintexts[0])
 			}
+			f.requireKept(result, map[string]string{"poison": keptUndecryptable})
 		})
 	}
 }
@@ -337,7 +400,7 @@ func TestSlotDiscardsOnlyAnUndecryptablePayload(t *testing.T) {
 // garbage has valid proofs, so only its share of the batch limits it.
 func TestSlotLimitsAFloodingListToItsShare(t *testing.T) {
 	f := newByzantineFixture(t)
-	garbage := make([]EncryptedPlaceholder, f.node.cfg.BMax)
+	garbage := make([][]byte, f.node.cfg.BMax)
 	for i := range garbage {
 		garbage[i] = f.item(fmt.Sprintf("garbage-%d", i), i, 9, func(ciphertext *be.Ciphertext) {
 			ciphertext.EncryptedTx[len(ciphertext.EncryptedTx)-1] ^= 1
@@ -350,6 +413,59 @@ func TestSlotLimitsAFloodingListToItsShare(t *testing.T) {
 	result := f.requireResult(honestTexts...)
 	if want := f.node.cfg.BMax / 4; result.Metrics.UndecryptableCiphertexts != want {
 		t.Fatalf("garbage entries = %d, want one share of %d", result.Metrics.UndecryptableCiphertexts, want)
+	}
+}
+
+// Mallory wraps Alice's ciphertext in a placeholder with a higher fee. Without the
+// tie to the sender, Alice's transaction would be revealed but not included.
+func TestSlotNeverDecryptsACopiedCiphertext(t *testing.T) {
+	f := newByzantineFixture(t)
+	raw, _ := demoTx(t, "honest-1")
+	copied, err := placeholder.Parse(f.item("honest-1", 1, 1, nil), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.batches = f.batches[:1]
+	alice := f.request("honest-1", raw, 1, nil)
+	alice.Ciphertext = copied.Ciphertext
+	f.accept(1, f.sign("honest-1", 1, alice))
+	f.accept(3, f.sign("mallory", 9, alice))
+	f.decide()
+	f.deliver(f.shares(1, f.node.plan))
+	f.deliver(f.shares(2, f.node.plan))
+	f.requireKept(f.requireResult("honest-0", "honest-1"), map[string]string{"mallory": keptInvalidEncryption})
+}
+
+func TestSlotKeepsPlaceholdersThatHideAnotherTransaction(t *testing.T) {
+	large, summary, err := ethdemo.Generate(1, 0, 8_000_000, "10", 1, 0)
+	if err != nil || summary.Gas != 8_000_000 {
+		t.Fatal(summary, err)
+	}
+	other, _ := demoTx(t, "other")
+	for name, build := range map[string]func(*byzantineFixture) placeholder.Request{
+		"more gas than reserved": func(f *byzantineFixture) placeholder.Request { return f.request("mallory", large, 3, nil) },
+		"less gas than reserved": func(f *byzantineFixture) placeholder.Request {
+			request := f.request("mallory", other, 3, nil)
+			request.TargetGas = 8_000_000
+			return request
+		},
+		"another transaction": func(f *byzantineFixture) placeholder.Request {
+			request := f.request("mallory", other, 3, nil)
+			request.TargetHash = ethcrypto.Keccak256Hash([]byte("promised"))
+			return request
+		},
+		"random bytes": func(f *byzantineFixture) placeholder.Request {
+			return f.request("mallory", []byte("not a transaction"), 3, nil)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newByzantineFixture(t)
+			f.accept(3, f.sign("mallory", 9, build(f)))
+			f.decide()
+			f.deliver(f.shares(1, f.node.plan))
+			f.deliver(f.shares(2, f.node.plan))
+			f.requireKept(f.requireResult(honestTexts...), map[string]string{"mallory": keptMismatch})
+		})
 	}
 }
 

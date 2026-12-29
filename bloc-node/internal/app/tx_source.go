@@ -45,8 +45,8 @@ func readCorpusProvenance(path string) (corpusProvenance, error) {
 }
 
 func validateCorpusProvenance(provenance corpusProvenance, bMax, count int) error {
-	if provenance.SchemaVersion != "bloc-encrypted-corpus-v1" {
-		return fmt.Errorf("encrypted corpus schema must be bloc-encrypted-corpus-v1")
+	if provenance.SchemaVersion != "bloc-encrypted-corpus-v2" {
+		return fmt.Errorf("encrypted corpus schema must be bloc-encrypted-corpus-v2")
 	}
 	if provenance.CiphertextWireVersion != be.LibraryVersion {
 		return fmt.Errorf("encrypted corpus wire version must be %s", be.LibraryVersion)

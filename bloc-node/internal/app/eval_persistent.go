@@ -230,7 +230,6 @@ func buildSubmissionCorpus(scenario evalScenario, options suiteOptions) ([]evalS
 		items[i] = evalSubmission{nodeID: nodeID, request: SubmitTxRequest{
 			RawTx: "0x" + fmt.Sprintf("%x", rawTx), Gas: txSummary.Gas,
 			EffectiveFeePerGasWei: txSummary.EffectiveFeePerGasWei,
-			From:                  txSummary.From, Nonce: txSummary.Nonce, Kind: "placeholder",
 		}}
 	}
 	return items, nil

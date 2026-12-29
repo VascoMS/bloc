@@ -119,7 +119,7 @@ func TestRecordCombineStatsRetainsWorkerMetrics(t *testing.T) {
 
 func TestTryCombinePassesConfiguredWorkersToBTE(t *testing.T) {
 	fixture := newMergePlanBenchmarkFixture(t, 4, 2, true)
-	plan, err := fixture.cluster.PlanBatch(fixture.ciphertexts)
+	plan, err := fixture.cluster.PlanDecodedBatch(fixture.decoded)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,6 +127,7 @@ func TestTryCombinePassesConfiguredWorkersToBTE(t *testing.T) {
 	node.cluster = fixture.cluster
 	node.cfg.Limits.MaxCombineWorkers = 2
 	node.plan = plan
+	node.selected = fixture.merged.Items
 	shares := make([]be.DecryptionShare, 0, len(plan.SubBatches)*node.cfg.Threshold)
 	for subBatchID := range plan.SubBatches {
 		for operatorID := 0; operatorID < node.cfg.Threshold; operatorID++ {

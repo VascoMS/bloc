@@ -1,23 +1,17 @@
 package inclusion
 
-// EncryptedPlaceholder is one encrypted transaction placeholder plus ordering
-// metadata used by the deterministic merge rule.
-type EncryptedPlaceholder struct {
-	Hash                  string `json:"hash"`
-	Ciphertext            []byte `json:"ciphertext"`
-	Gas                   uint64 `json:"gas"`
-	EffectiveFeePerGasWei string `json:"effective_fee_per_gas_wei"`
-	From                  string `json:"from"`
-	Nonce                 uint64 `json:"nonce"`
-	Kind                  string `json:"kind"`
-}
+import (
+	"bloc-node/internal/app/placeholder"
+	"github.com/ethereum/go-ethereum/common"
+)
 
-// InclusionList is one operator's ACS proposal for a slot.
+// InclusionList is one operator's ACS proposal for a slot. Each item is a signed
+// placeholder transaction, which every node decodes and checks for itself.
 type InclusionList struct {
-	Slot       uint64                 `json:"slot"`
-	OperatorID uint64                 `json:"operator_id"`
-	Items      []EncryptedPlaceholder `json:"items"`
-	Hash       string                 `json:"hash"`
+	Slot       uint64   `json:"slot"`
+	OperatorID uint64   `json:"operator_id"`
+	Items      [][]byte `json:"items"`
+	Hash       string   `json:"hash"`
 }
 
 // AgreedInclusionSet is the canonical set of inclusion lists output by ACS.
@@ -28,14 +22,21 @@ type AgreedInclusionSet struct {
 	TotalItems int             `json:"total_items"`
 }
 
+// SelectedPlaceholder is a placeholder with a checked signature.
+type SelectedPlaceholder struct {
+	placeholder.Placeholder
+	Hash string
+	From common.Address
+}
+
 // MergedEncryptedSet is the deterministic post-ACS encrypted prefix selected
 // under the configured blockspace limits.
 type MergedEncryptedSet struct {
-	Slot         uint64                 `json:"slot"`
-	Items        []EncryptedPlaceholder `json:"items"`
-	Hash         string                 `json:"hash"`
-	SelectedGas  uint64                 `json:"selected_gas"`
-	SkippedItems int                    `json:"skipped_items"`
+	Slot         uint64
+	Items        []SelectedPlaceholder
+	Hash         string
+	SelectedGas  uint64
+	SkippedItems int
 }
 
 // BlockspaceConfig limits how much decrypted transaction material a slot may

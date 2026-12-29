@@ -12,7 +12,7 @@ func TestBuildDeterministicAndBounded(t *testing.T) {
 
 	txs := []mempool.Transaction{
 		{Hash: "0xaaa", From: "0x1", Nonce: 1, Gas: 21_000, Kind: mempool.TxKindPlaintext, GasPriceWei: big.NewInt(100)},
-		{Hash: "0xbbb", From: "0x2", Nonce: 0, Gas: 40_000, Kind: mempool.TxKindPlaceholder, GasPriceWei: big.NewInt(200)},
+		{Hash: "0xbbb", From: "0x2", Nonce: 0, Gas: 40_000, Kind: mempool.TxKindPlaceholder, PlaceholderTxRaw: "0x02", GasPriceWei: big.NewInt(200)},
 		{Hash: "0xccc", From: "0x3", Nonce: 0, Gas: 40_000, Kind: mempool.TxKindPlaintext, GasPriceWei: big.NewInt(150)},
 	}
 

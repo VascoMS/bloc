@@ -10,6 +10,7 @@ const (
 )
 
 type PlaceholderData struct {
+	Slot                 uint64 `json:"slot"`
 	CommitmentHex        string `json:"commitment_hex"`
 	RequestedGas         uint64 `json:"requested_gas"`
 	EncryptedPayloadHex  string `json:"encrypted_payload_hex,omitempty"`

@@ -3,10 +3,15 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"runtime"
+	"strings"
 	"testing"
 
 	"bloc-node/internal/app/inclusion"
+	"bloc-node/internal/app/placeholder"
 	"btd/be"
 	"github.com/anthdm/hbbft"
 )
@@ -63,23 +68,11 @@ func decodeMetricsTestNode(t *testing.T, ciphertexts int) (*Node, []hbbft.Accept
 	node.slotState = node.newSlotState(1)
 	t.Cleanup(func() { node.slot.Close() })
 
-	items := make([]EncryptedPlaceholder, ciphertexts)
+	items := make([][]byte, ciphertexts)
 	for i := range items {
-		ciphertext, err := cluster.EncryptTx([]byte(fmt.Sprintf("tx-%d", i)), i)
-		if err != nil {
-			t.Fatalf("encrypt ciphertext %d: %v", i, err)
-		}
-		encoded, err := ciphertext.MarshalBinary()
-		if err != nil {
-			t.Fatalf("encode ciphertext %d: %v", i, err)
-		}
-		items[i] = EncryptedPlaceholder{
-			Ciphertext:            encoded,
-			Gas:                   21_000,
-			EffectiveFeePerGasWei: "1",
-			From:                  fmt.Sprintf("0x%040x", i+1),
-			Nonce:                 uint64(i),
-			Kind:                  "placeholder",
+		var err error
+		if items[i], _, err = node.signPlaceholder(fmt.Appendf(nil, "tx-%d", i), i, 21_000, big.NewInt(1)); err != nil {
+			t.Fatalf("sign placeholder %d: %v", i, err)
 		}
 	}
 	encodedList, err := inclusion.EncodeList(InclusionList{Slot: 1, OperatorID: 0, Items: items})
@@ -112,5 +105,43 @@ func TestHandleACSOutputUsesConfiguredShareWorkers(t *testing.T) {
 	}
 	if node.metrics.ShareWorkersConfigured != 2 || node.metrics.ShareWorkersEffective != 2 {
 		t.Fatalf("share workers = %d/%d, want 2/2", node.metrics.ShareWorkersConfigured, node.metrics.ShareWorkersEffective)
+	}
+}
+
+// The node stands in for the user's wallet, so a submitted transaction must pass
+// the checks every other node makes.
+func TestSubmittedTransactionBecomesAValidPlaceholder(t *testing.T) {
+	node, _ := decodeMetricsTestNode(t, 0)
+	node.phase = slotPrepared
+	node.seenPending = map[string]bool{}
+	raw, summary := demoTx(t, "submitted")
+	submit := func(body string) int {
+		request := httptest.NewRequest(http.MethodPost, "/tx", strings.NewReader(body))
+		request.Header.Set("content-type", "application/json")
+		response := httptest.NewRecorder()
+		node.handleSubmitTx(response, request)
+		return response.Code
+	}
+	body := fmt.Sprintf(`{"raw_tx":"0x%x","effective_fee_per_gas_wei":"7"}`, raw)
+	if code := submit(body); code != http.StatusOK {
+		t.Fatalf("submit status = %d", code)
+	}
+	if code := submit(body); code != http.StatusOK || len(node.pending) != 1 {
+		t.Fatalf("resubmission: status %d, %d pending placeholders, want 1", code, len(node.pending))
+	}
+	if code := submit(fmt.Sprintf(`{"raw_tx":"0x%x","effective_fee_per_gas_wei":"-1"}`, raw)); code != http.StatusBadRequest {
+		t.Fatalf("negative fee status = %d", code)
+	}
+
+	list, err := node.buildInclusionList()
+	if err != nil || len(list.Items) != 1 {
+		t.Fatalf("listed %d placeholders: %v", len(list.Items), err)
+	}
+	got, err := placeholder.Parse(list.Items[0], 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.TargetHash.Hex() != summary.Hash || got.TargetGas != summary.Gas || got.FeePerGas.Int64() != 7 {
+		t.Fatalf("placeholder promises %s with %d gas, want %s with %d", got.TargetHash, got.TargetGas, summary.Hash, summary.Gas)
 	}
 }

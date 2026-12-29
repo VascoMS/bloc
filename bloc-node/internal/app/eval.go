@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -227,9 +228,6 @@ func runLocalExperiment(self, runDir, runID string, nodes, threshold, bmax, batc
 			RawTx:                 "0x" + fmt.Sprintf("%x", rawTx),
 			Gas:                   txSummary.Gas,
 			EffectiveFeePerGasWei: txSummary.EffectiveFeePerGasWei,
-			From:                  txSummary.From,
-			Nonce:                 txSummary.Nonce,
-			Kind:                  "placeholder",
 		}
 		if err := postJSON(client, fmt.Sprintf("http://127.0.0.1:%d/tx", basePort+1000+nodeID), submit); err != nil {
 			return run, fmt.Errorf("submit tx %d to node %d: %w", i, nodeID, err)
@@ -437,6 +435,7 @@ func resultsConsistent(results []Result) bool {
 			result.Materialized.MergedSetHash != mergedSetHash ||
 			result.Materialized.SelectedGas != selectedGas ||
 			strings.Join(result.Materialized.PlaintextHashes, "\n") != plainHashes ||
+			!slices.Equal(result.Materialized.KeptPlaceholders, first.Materialized.KeptPlaceholders) ||
 			strings.Join(result.Materialized.EthereumTxHashes, "\n") != ethHashes {
 			return false
 		}
@@ -458,7 +457,7 @@ func printEvalSummary(runs []EvalRun, outDir string) {
 		}
 		result := run.Results[0]
 		fmt.Printf("  batch_id=%s\n", result.BatchID)
-		fmt.Printf("  agreed_lists=%d selected_txs=%d selected_gas=%d skipped=%d\n", result.Metrics.AgreedLists, result.Metrics.SelectedCiphertexts, result.Metrics.SelectedGas, result.Metrics.SkippedCiphertexts)
+		fmt.Printf("  agreed_lists=%d selected_txs=%d selected_gas=%d skipped=%d kept_placeholders=%d\n", result.Metrics.AgreedLists, result.Metrics.SelectedCiphertexts, result.Metrics.SelectedGas, result.Metrics.SkippedCiphertexts, result.Metrics.KeptPlaceholders)
 		fmt.Printf("  merged_set_hash=%s\n", result.Materialized.MergedSetHash)
 		fmt.Printf("  ethereum_tx_hashes=%s\n", strings.Join(result.Materialized.EthereumTxHashes, ","))
 		fmt.Printf("  total_slot_us=%d acs_us=%d merge_plan_us=%d share_generation_us=%d commit_to_plaintext_us=%d\n", result.Metrics.TotalSlotUS, result.Metrics.ACSUS, result.Metrics.MergePlanUS, result.Metrics.ShareGenerationUS, result.Metrics.CommitToPlaintextUS)

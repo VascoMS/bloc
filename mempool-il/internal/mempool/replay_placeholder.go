@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -21,8 +22,6 @@ import (
 	ethcrypto "github.com/ethereum/go-ethereum/crypto"
 	"go.dedis.ch/kyber/v4/pairing/bls12381/kilic"
 )
-
-var mockPlaceholderSelector = []byte{0x70, 0x68, 0x6c, 0x64} // "phld"
 
 // ReplayPlaceholderConfig configures the deterministic mock placeholder source.
 type ReplayPlaceholderConfig struct {
@@ -267,11 +266,11 @@ func buildMockPlaceholder(target parsedTargetTx, index int, slot uint64, cluster
 	if err != nil {
 		return Transaction{}, err
 	}
-	return buildMockPlaceholderFromCiphertext(target, index, encoded)
+	return buildMockPlaceholderFromCiphertext(target, index, slot, encoded)
 }
 
 func encryptReplayTarget(target parsedTargetTx, index int, slot uint64, cluster replayCluster, encryptor *be.ClusterBTE) ([]byte, error) {
-	ct, err := encryptor.EncryptTx(target.Raw, index%cluster.BMax)
+	ct, err := encryptForMockAccount(encryptor, target.Raw, index, cluster.BMax)
 	if err != nil {
 		return nil, err
 	}
@@ -282,8 +281,18 @@ func encryptReplayTarget(target parsedTargetTx, index int, slot uint64, cluster 
 	return encoded, nil
 }
 
-func buildMockPlaceholderFromCiphertext(target parsedTargetTx, index int, encoded []byte) (Transaction, error) {
-	calldata := buildPlaceholderCalldata(target.Summary.Hash, target.Summary.Gas, encoded)
+// encryptForMockAccount binds the ciphertext to the account that signs its
+// placeholder. Nodes drop a ciphertext that arrives from any other account.
+func encryptForMockAccount(encryptor *be.ClusterBTE, raw []byte, index, bMax int) (be.Ciphertext, error) {
+	key, err := mockPlaceholderPrivateKey(index)
+	if err != nil {
+		return be.Ciphertext{}, err
+	}
+	return encryptor.EncryptTxFor(raw, index%bMax, ethcrypto.PubkeyToAddress(key.PublicKey).Bytes())
+}
+
+func buildMockPlaceholderFromCiphertext(target parsedTargetTx, index int, slot uint64, encoded []byte) (Transaction, error) {
+	calldata := buildPlaceholderCalldata(slot, target.Summary.Hash, target.Summary.Gas, encoded)
 	placeholderRaw, placeholderSummary, err := signMockPlaceholderTx(index, calldata, target.Summary.EffectiveFeePerGasWei)
 	if err != nil {
 		return Transaction{}, err
@@ -311,16 +320,13 @@ func buildMockPlaceholderFromCiphertext(target parsedTargetTx, index int, encode
 	return item, nil
 }
 
-func buildPlaceholderCalldata(targetHash string, requestedGas uint64, encryptedPayload []byte) []byte {
-	out := make([]byte, 0, 4+32+32+len(encryptedPayload))
-	out = append(out, mockPlaceholderSelector...)
-	targetHashBytes := common.HexToHash(targetHash).Bytes()
-	out = append(out, targetHashBytes...)
-	gasWord := make([]byte, 32)
-	new(big.Int).SetUint64(requestedGas).FillBytes(gasWord)
-	out = append(out, gasWord...)
-	out = append(out, encryptedPayload...)
-	return out
+func buildPlaceholderCalldata(slot uint64, targetHash string, requestedGas uint64, encryptedPayload []byte) []byte {
+	out := make([]byte, placeholderHeaderSize, placeholderHeaderSize+len(encryptedPayload))
+	copy(out, placeholderSelector)
+	binary.BigEndian.PutUint64(out[28:36], slot)
+	copy(out[36:68], common.HexToHash(targetHash).Bytes())
+	binary.BigEndian.PutUint64(out[placeholderHeaderSize-8:], requestedGas)
+	return append(out, encryptedPayload...)
 }
 
 func signMockPlaceholderTx(index int, calldata []byte, feeWei string) ([]byte, txSummary, error) {
@@ -337,14 +343,20 @@ func signMockPlaceholderTx(index int, calldata []byte, feeWei string) ([]byte, t
 		return nil, txSummary{}, err
 	}
 	to := common.HexToAddress("0x00000000000000000000000000000000b10c0001")
+	gas := estimateCarrierGas(calldata)
+	parsed, err := ParsePlaceholderCalldata("0x" + hex.EncodeToString(calldata))
+	if err != nil {
+		return nil, txSummary{}, err
+	}
+	penalty := new(big.Int).SetUint64(max(gas, parsed.RequestedGas))
 	tx := types.NewTx(&types.DynamicFeeTx{
 		ChainID:   big.NewInt(1337),
 		Nonce:     uint64(index),
 		GasTipCap: tip,
 		GasFeeCap: fee,
-		Gas:       estimateCarrierGas(calldata),
+		Gas:       gas,
 		To:        &to,
-		Value:     big.NewInt(0),
+		Value:     penalty.Mul(penalty, fee),
 		Data:      calldata,
 	})
 	signed, err := types.SignTx(tx, types.LatestSignerForChainID(big.NewInt(1337)), key)

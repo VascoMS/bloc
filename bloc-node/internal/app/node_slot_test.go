@@ -137,7 +137,7 @@ func TestACSTraceLifecycleCapturesNodeReceiptAndResult(t *testing.T) {
 		t.Fatalf("node receipt was not captured: output=%+v state=%+v", out.ACSTrace, n.acsTrace)
 	}
 	now := time.Now()
-	n.finishEmptyMaterializedSet(now, now, now, now, now, AgreedInclusionSet{}, MergedEncryptedSet{})
+	n.finishEmptyMaterializedSet(now, now, now, now, now, AgreedInclusionSet{}, MergedEncryptedSet{}, nil)
 	if n.result == nil || !n.result.ACSTrace.Adapter.NodeOutputReceived.Recorded {
 		t.Fatalf("result omitted ACS trace: %+v", n.result)
 	}
@@ -203,7 +203,7 @@ func TestMarkSlotFailedIsIdempotentAndBounded(t *testing.T) {
 		t.Fatalf("unexpected terminal failure: %+v", first)
 	}
 	now := time.Now()
-	n.finishEmptyMaterializedSet(now, now, now, now, now, AgreedInclusionSet{}, MergedEncryptedSet{})
+	n.finishEmptyMaterializedSet(now, now, now, now, now, AgreedInclusionSet{}, MergedEncryptedSet{}, nil)
 	if n.result != nil || n.phase != slotFailed {
 		t.Fatalf("late success replaced terminal failure: phase=%s result=%+v", n.phase, n.result)
 	}

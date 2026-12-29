@@ -17,7 +17,7 @@ type staticSlotSource struct{}
 func (staticSlotSource) FetchSlot(_ context.Context, slot uint64, limit int) (mempool.SlotPage, error) {
 	first := mempool.Transaction{
 		Hash: "0x01", From: "0xabc", Nonce: 1, Gas: 21_000,
-		Kind: mempool.TxKindPlaceholder, EncryptedPayloadHex: "0x6274652d74782d7632",
+		Kind: mempool.TxKindPlaceholder, PlaceholderTxRaw: "0x02",
 		EffectiveFeePerGasW: big.NewInt(1),
 	}
 	second := first
@@ -29,7 +29,7 @@ func (staticSlotSource) FetchSlot(_ context.Context, slot uint64, limit int) (me
 		transactions = transactions[:limit]
 	}
 	return mempool.SlotPage{
-		SchemaVersion: "bloc-encrypted-corpus-v1", CiphertextWireVersion: "bte-tx-v2",
+		SchemaVersion: "bloc-encrypted-corpus-v2", CiphertextWireVersion: "bte-tx-v2",
 		PublicConfigID: "public", PlaintextMasterCorpusID: "plaintext",
 		EncryptedCorpusID: "encrypted", EncryptedPrefixSetID: "prefix",
 		Slot: slot, RequestedCount: limit, AvailableCount: 2, ReturnedCount: len(transactions),
@@ -96,7 +96,7 @@ func TestInclusionListReturnsStaticCorpusProvenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	for field, want := range map[string]any{
-		"schema_version": "bloc-encrypted-corpus-v1", "ciphertext_wire_version": "bte-tx-v2",
+		"schema_version": "bloc-encrypted-corpus-v2", "ciphertext_wire_version": "bte-tx-v2",
 		"public_config_id": "public", "encrypted_corpus_id": "encrypted",
 		"encrypted_prefix_set_id": "prefix", "slot": float64(7),
 		"requested_count": float64(1), "available_count": float64(2), "returned_count": float64(1),

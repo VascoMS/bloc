@@ -181,7 +181,7 @@ func TestMeasureClientOverheadUsesRealEncryptionBoundary(t *testing.T) {
 	if row.PlaceholderBytes <= row.RawBytes {
 		t.Fatalf("placeholder bytes = %d, want greater than raw %d", row.PlaceholderBytes, row.RawBytes)
 	}
-	if got, want := row.CalldataBytes-row.CiphertextBytes, 68; got != want {
+	if got, want := row.CalldataBytes-row.CiphertextBytes, 100; got != want {
 		t.Fatalf("calldata overhead = %d, want %d", got, want)
 	}
 	if row.CarrierGasEstimate < 21_000 {

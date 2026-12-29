@@ -1,6 +1,6 @@
 # Status
 
-- Last reviewed: `2026-12-28`
+- Last reviewed: `2026-12-29`
 - Active milestone: `M5. Performance, Scaling, And Resource Evidence`
 - Latest completed milestone: `M4. Evaluation Readiness And Prototype Hardening`
 - Last known good source: `7d462dc58e6c6a2f763deeded120cd9891fecd63`
@@ -854,8 +854,9 @@ release-candidate configuration contract are defined in
   creates all shares; secure setup and DKG are future work.
 - The accepted issue #39 evidence predates share proofs. On the local branch one
   corrupt operator can no longer stall decryption or take more than its equal
-  list quota of a batch. Users can still flood honest operators' lists, and there
-  is no slot deadline.
+  list quota of a batch, and every list entry is a signed placeholder that carries
+  a penalty. The penalty contract and the account-balance check do not exist, so
+  garbage from empty accounts is still free. There is no slot deadline.
 - The current prototype assigns BTE puncture indexes from local/corpus
   position. This coordinated model is retained for the thesis metrics;
   paper-aligned independent index sampling and collision-distribution evidence
@@ -867,13 +868,14 @@ release-candidate configuration contract are defined in
 
 1. Review and integrate the local branches
    `codex/combine-failure-and-parallel-shares` (decisions 0039 and 0040) and
-   `codex/operator-share-cap`, which builds on it (decision 0041, issue #47). `main` now
+   `codex/operator-share-cap`, which builds on it (decisions 0041 and 0042, issue #47). `main` now
    contains the issue #39 implementation through `14af232`. The branch changes
    runtime behavior after frozen source `b718bed`, so the accepted 12-cell gate
    remains the baseline before this change. One n10/B512 three-region arm of
    source `eb7be30` passed 30/30 on 2026-12-28 with total-slot p50 `2001.85 ms`
    (October: `2301.66 ms`); the other 11 cells have not run on this source, and
-   nothing has run on AWS with the list quotas. A new
+   nothing has run on AWS with the list quotas or signed placeholders. Encrypted
+   corpora must be regenerated as `bloc-encrypted-corpus-v2`. A new
    campaign still needs its own full 30-attempt gate, plus campaign-contract support for
    `max_share_workers`. Cluster configs must be regenerated to include
    verification keys.

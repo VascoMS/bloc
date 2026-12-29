@@ -79,17 +79,10 @@ message ReadyRequest {
 }
 
 message InclusionList {
+  reserved 3;
   uint64 slot = 1;
   uint64 operator_id = 2;
-  repeated EncryptedPlaceholder items = 3;
-}
-
-message EncryptedPlaceholder {
-  string hash = 1;
-  bytes ciphertext = 2;
-  uint64 gas = 3;
-  string effective_fee_per_gas_wei = 4;
-  string from = 5;
-  uint64 nonce = 6;
-  string kind = 7;
+  // Signed Ethereum transactions in canonical binary encoding. Every other
+  // property of an entry is read from the signed bytes.
+  repeated bytes signed_placeholders = 4;
 }

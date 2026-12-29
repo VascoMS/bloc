@@ -5,7 +5,7 @@ encrypted-corpus service, Prometheus, and Grafana. It validates container and
 artifact contracts only; it is not VM performance evidence.
 
 Prepare a `bloc-cluster-v3` config and secrets, generate and self-check one
-`bloc-encrypted-corpus-v1` artifact offline, then bind the config:
+`bloc-encrypted-corpus-v2` artifact offline, then bind the config:
 
 ```sh
 cd bloc-node

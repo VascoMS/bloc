@@ -3,6 +3,8 @@ package app
 import (
 	"bytes"
 	"fmt"
+	"math/big"
+	"slices"
 	"testing"
 
 	"bloc-node/internal/app/inclusion"
@@ -47,7 +49,7 @@ func BenchmarkMergePlanAttribution(b *testing.B) {
 							b.Fatal(rejected)
 						}
 						agreed := inclusion.NewAgreedSet(1, lists)
-						merged := inclusion.Merge(1, lists, BlockspaceConfig{}, 128)
+						merged := inclusion.Merge(1, lists, BlockspaceConfig{}, 128, 1)
 						encoded := encodedBenchmarkCiphertexts(merged.Items)
 						decoded, err := fixture.cluster.DecodeBatch(encoded)
 						if err != nil {
@@ -86,7 +88,7 @@ func BenchmarkMergePlanAttribution(b *testing.B) {
 				b.Run(name+"/merge", func(b *testing.B) {
 					b.ReportAllocs()
 					for range b.N {
-						benchmarkMergedSink = inclusion.Merge(1, fixture.lists, BlockspaceConfig{}, 128)
+						benchmarkMergedSink = inclusion.Merge(1, fixture.lists, BlockspaceConfig{}, 128, 1)
 					}
 				})
 
@@ -125,32 +127,20 @@ func newMergePlanBenchmarkFixture(tb testing.TB, nodes, batch int, overlap bool)
 	shares, pk := btd.KeyGen(nodes, 2*((nodes-1)/3)+1)
 	cluster := be.NewClusterBTE(btd, pk, shares)
 
-	items := make([]EncryptedPlaceholder, batch)
+	node := &Node{cluster: cluster, slotState: &slotState{id: 1}}
+	items := make([][]byte, batch)
 	for i := range items {
-		raw := bytes.Repeat([]byte{byte(i + 1)}, 256)
-		ct, err := cluster.EncryptTx(raw, i)
-		if err != nil {
+		var err error
+		if items[i], _, err = node.signPlaceholder(bytes.Repeat([]byte{byte(i + 1)}, 256), i, 21_000, big.NewInt(int64(1_000_000-i))); err != nil {
 			tb.Fatal(err)
-		}
-		encoded, err := ct.MarshalBinary()
-		if err != nil {
-			tb.Fatal(err)
-		}
-		items[i] = EncryptedPlaceholder{
-			Ciphertext:            encoded,
-			Gas:                   21_000,
-			EffectiveFeePerGasWei: fmt.Sprintf("%d", 1_000_000-i),
-			From:                  fmt.Sprintf("0x%040x", i+1),
-			Nonce:                 uint64(i),
-			Kind:                  "placeholder",
 		}
 	}
 
 	batches := make([]hbbft.AcceptedBatch, 0, nodes)
 	for nodeID := 0; nodeID < nodes; nodeID++ {
-		var proposed []EncryptedPlaceholder
+		var proposed [][]byte
 		if overlap {
-			proposed = append([]EncryptedPlaceholder(nil), items...)
+			proposed = slices.Clone(items)
 		} else {
 			for i := nodeID; i < len(items); i += nodes {
 				proposed = append(proposed, items[i])
@@ -166,9 +156,13 @@ func newMergePlanBenchmarkFixture(tb testing.TB, nodes, batch int, overlap bool)
 	if len(rejected) != 0 {
 		tb.Fatal(rejected)
 	}
-	merged := inclusion.Merge(1, lists, BlockspaceConfig{}, 128)
+	merged := inclusion.Merge(1, lists, BlockspaceConfig{}, 128, 1)
 	encodedCiphertexts := encodedBenchmarkCiphertexts(merged.Items)
-	decoded, err := cluster.DecodeBatch(encodedCiphertexts)
+	senders := make([][]byte, len(merged.Items))
+	for i, item := range merged.Items {
+		senders[i] = item.From.Bytes()
+	}
+	decoded, _, _, err := cluster.AdmitBatchBounded(encodedCiphertexts, senders, be.DecodeOptions{})
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -178,7 +172,7 @@ func newMergePlanBenchmarkFixture(tb testing.TB, nodes, batch int, overlap bool)
 	}
 }
 
-func decodeBenchmarkCiphertexts(tb testing.TB, cluster *be.ClusterBTE, items []EncryptedPlaceholder) []be.Ciphertext {
+func decodeBenchmarkCiphertexts(tb testing.TB, cluster *be.ClusterBTE, items []inclusion.SelectedPlaceholder) []be.Ciphertext {
 	tb.Helper()
 	ciphertexts := make([]be.Ciphertext, 0, len(items))
 	for _, item := range items {
@@ -191,7 +185,7 @@ func decodeBenchmarkCiphertexts(tb testing.TB, cluster *be.ClusterBTE, items []E
 	return ciphertexts
 }
 
-func encodedBenchmarkCiphertexts(items []EncryptedPlaceholder) [][]byte {
+func encodedBenchmarkCiphertexts(items []inclusion.SelectedPlaceholder) [][]byte {
 	encoded := make([][]byte, len(items))
 	for i := range items {
 		encoded[i] = items[i].Ciphertext

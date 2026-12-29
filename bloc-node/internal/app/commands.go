@@ -268,14 +268,12 @@ func submitTx(args []string) error {
 	fs := flag.NewFlagSet("submit", flag.ExitOnError)
 	url := fs.String("url", "http://127.0.0.1:8000", "node HTTP URL")
 	tx := fs.String("tx", "", "raw transaction bytes as hex, with or without 0x")
-	gas := fs.Uint64("gas", 21000, "transaction gas metadata")
+	gas := fs.Uint64("gas", 0, "gas the placeholder reserves (0 means the transaction's own gas limit)")
 	feeWei := fs.String("fee-wei", "0", "effective fee per gas in wei")
-	from := fs.String("from", "", "sender metadata")
-	nonce := fs.Uint64("nonce", 0, "nonce metadata")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	req := SubmitTxRequest{RawTx: *tx, Gas: *gas, EffectiveFeePerGasWei: *feeWei, From: *from, Nonce: *nonce}
+	req := SubmitTxRequest{RawTx: *tx, Gas: *gas, EffectiveFeePerGasWei: *feeWei}
 	body, err := json.Marshal(req)
 	if err != nil {
 		return err

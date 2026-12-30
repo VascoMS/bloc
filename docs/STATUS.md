@@ -856,9 +856,10 @@ release-candidate configuration contract are defined in
   pull request 48, one corrupt operator can no longer stall decryption or take
   more than its equal list quota of a batch, and every list entry is a signed
   placeholder that carries a penalty. The penalty contract and the
-  account-balance check do not exist, so garbage from empty accounts is still free. The penalty also has no fixed
-  minimum, so garbage would stay cheap while fees are low (decision 0044, not
-  built). There is no slot deadline.
+  account-balance check do not exist, so garbage from empty accounts is still free.
+  On branch `codex/minimum-penalty`, each penalty is at least a shared minimum
+  (0.001 ETH by default, decision 0044, issue #49). One fixed amount does not deter
+  attacks on the most valuable blocks. There is no slot deadline.
 - The current prototype assigns BTE puncture indexes from local/corpus
   position. This coordinated model is retained for the thesis metrics;
   paper-aligned independent index sampling and collision-distribution evidence
@@ -868,7 +869,8 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Decide whether to run the other 11 cells of the matrix on current `main`.
+1. Review and integrate the minimum penalty (issue #49), which changes the
+   mock placeholders, then decide whether to run the other 11 cells of the matrix.
    [Pull request 48](https://github.com/VascoMS/bloc/pull/48) brought the
    review fixes, share proofs, list quotas, and signed placeholders (decisions
    0039 to 0042, issue #47) into `main`. It changes runtime

@@ -192,6 +192,10 @@ func TestBuildInclusionListLeavesOutInvalidPlaceholders(t *testing.T) {
 	if len(list.Items) != 1 || !bytes.Equal(list.Items[0], good) || list.Hash != inclusion.HashInclusionList(list) {
 		t.Fatalf("listed %d placeholders, want only the valid one", len(list.Items))
 	}
+	node.cfg.Blockspace.MinPenaltyGwei = defaultMinPenaltyGwei
+	if list, err := node.buildInclusionList(); err != nil || len(list.Items) != 0 {
+		t.Fatalf("listed %d placeholders below the minimum penalty: %v", len(list.Items), err)
+	}
 	node.cfg.Provider.RequireExactCount = true
 	if _, err := node.buildInclusionList(); err == nil || !strings.Contains(err.Error(), "invalid placeholders") {
 		t.Fatalf("exact-count error = %v", err)

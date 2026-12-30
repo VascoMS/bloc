@@ -326,6 +326,23 @@ func TestMergeIsIndependentOfListOrder(t *testing.T) {
 	}
 }
 
+// A corrupt operator can list a cheap placeholder that honest operators refuse,
+// so every node checks the minimum again while merging.
+func TestMinimumPenaltyKeepsCheapPlaceholdersOut(t *testing.T) {
+	const minimum = 1_000_000
+	cheap := signedBy("mallory", placeholder.Request{Slot: 1, TargetGas: placeGas, FeePerGas: big.NewInt(9), Ciphertext: []byte("a")})
+	paying := signedBy("alice", placeholder.Request{Slot: 1, TargetGas: placeGas, FeePerGas: big.NewInt(1), MinPenaltyGwei: minimum, Ciphertext: []byte("b")})
+
+	merged := Merge(1, listsOf([][]byte{cheap}, [][]byte{paying}), BlockspaceConfig{MinPenaltyGwei: minimum}, 4, 1)
+	if len(merged.Items) != 1 || !bytes.Equal(merged.Items[0].SignedTx, paying) {
+		t.Fatalf("selected %d placeholders, want only the one that pays the minimum", len(merged.Items))
+	}
+	valid, rejected := KeepValid(1, [][]byte{cheap, paying}, minimum, 1)
+	if len(valid) != 1 || !bytes.Equal(valid[0], paying) || len(rejected) != 1 {
+		t.Fatalf("listed %d and rejected %d placeholders, want 1 and 1", len(valid), len(rejected))
+	}
+}
+
 func TestKeepValidListsOnlyWhatOtherNodesAccept(t *testing.T) {
 	good := entries("honest", 0, 3, placeGas, 1)
 	unsigned := forge(t, entry("honest", 5, placeGas, 1), func(tx *types.DynamicFeeTx) { tx.R = new(big.Int) })
@@ -333,7 +350,7 @@ func TestKeepValidListsOnlyWhatOtherNodesAccept(t *testing.T) {
 
 	items := [][]byte{good[0], []byte("malformed"), good[1], unsigned, entryAt(2, "honest", 6, placeGas, 1), repeated, good[2]}
 	for _, workers := range []int{1, 4} {
-		valid, rejected := KeepValid(1, items, workers)
+		valid, rejected := KeepValid(1, items, 0, workers)
 		if !slices.EqualFunc(valid, good, bytes.Equal) || len(rejected) != 4 {
 			t.Fatalf("kept %d entries and rejected %v", len(valid), rejected)
 		}

@@ -45,4 +45,7 @@ type BlockspaceConfig struct {
 	MaxDecryptedGas uint64 `json:"max_decrypted_gas,omitempty"`
 	MaxDecryptedTxs int    `json:"max_decrypted_txs,omitempty"`
 	DefaultTxGas    uint64 `json:"default_tx_gas,omitempty"`
+	// MinPenaltyGwei is the least ETH a placeholder must pay when it stays in the
+	// block. Every operator must use the same value, or their batches differ.
+	MinPenaltyGwei uint64 `json:"min_penalty_gwei,omitempty"`
 }

@@ -231,8 +231,9 @@ only input order used to compute `BatchID` and original positions.
 - **Signed placeholders:** a list entry is only the signed Ethereum transaction
   that carries the ciphertext. Every node reads sender, gas, and fee from it, so
   an operator cannot change them for another user's transaction. The placeholder
-  sends ETH worth at least its reserved gas times its maximum fee to a penalty
-  contract, and only counts in its target slot.
+  sends ETH worth at least its reserved gas times its maximum fee, and never less
+  than a minimum all operators share, to a penalty contract. It only counts in
+  its target slot.
 - **Ciphertext bound to its sender:** the capsule proof covers the address that
   signed the placeholder. A ciphertext copied into another account's placeholder
   is dropped before decryption, so it is never revealed that way.

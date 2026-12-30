@@ -21,7 +21,7 @@ func TestReplayPlaceholderSourceEncryptsCorpusTargets(t *testing.T) {
 	dir := t.TempDir()
 	cluster, clusterPath, corpusPath, rawTarget := writeReplayFixture(t, dir)
 
-	source, err := NewReplayPlaceholderClient(ReplayPlaceholderConfig{CorpusPath: corpusPath, ClusterPath: clusterPath, Slot: 7})
+	source, err := NewReplayPlaceholderClient(ReplayPlaceholderConfig{CorpusPath: corpusPath, ClusterPath: clusterPath, Slot: 7, MinPenaltyGwei: 2 * DefaultMinPenaltyGwei})
 	if err != nil {
 		t.Fatalf("new replay source: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestReplayPlaceholderSourceEncryptsCorpusTargets(t *testing.T) {
 	if want := max(item.Placeholder.RequestedGas, item.PlaceholderGasEstimate); item.Gas != want {
 		t.Fatalf("gas = %d, want reserved gas %d", item.Gas, want)
 	}
-	requireSignedPlaceholder(t, cluster, item, 7)
+	requireSignedPlaceholder(t, cluster, item, 7, "2000000000000000")
 	parsed, err := ParsePlaceholderCalldata(item.Input)
 	if err != nil {
 		t.Fatalf("parse generated placeholder calldata: %v", err)
@@ -84,7 +84,7 @@ func TestReplayPlaceholderSplitEncryptionBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encrypt replay target: %v", err)
 	}
-	item, err := buildMockPlaceholderFromCiphertext(target, 3, 7, encoded)
+	item, err := buildMockPlaceholderFromCiphertext(target, 3, 7, 0, encoded)
 	if err != nil {
 		t.Fatalf("build placeholder from ciphertext: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestReplayPlaceholderSplitEncryptionBoundary(t *testing.T) {
 
 // requireSignedPlaceholder checks the signed bytes a node receives: the target
 // slot, the penalty, and that the ciphertext belongs to the signing account.
-func requireSignedPlaceholder(t *testing.T, cluster *be.ClusterBTE, item Transaction, slot uint64) {
+func requireSignedPlaceholder(t *testing.T, cluster *be.ClusterBTE, item Transaction, slot uint64, penaltyWei string) {
 	t.Helper()
 	raw, err := decodeHexStrict(item.PlaceholderTxRaw)
 	if err != nil {
@@ -121,8 +121,8 @@ func requireSignedPlaceholder(t *testing.T, cluster *be.ClusterBTE, item Transac
 	if parsed.Slot != slot || parsed.EncryptedPayloadHex != item.EncryptedPayloadHex {
 		t.Fatalf("placeholder targets slot %d, want %d", parsed.Slot, slot)
 	}
-	if want := new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(max(tx.Gas(), parsed.RequestedGas))); tx.Value().Cmp(want) != 0 {
-		t.Fatalf("penalty = %s, want %s", tx.Value(), want)
+	if got := tx.Value().String(); got != penaltyWei {
+		t.Fatalf("penalty = %s wei, want %s", got, penaltyWei)
 	}
 	ciphertext, err := decodeHexStrict(item.EncryptedPayloadHex)
 	if err != nil {
@@ -136,7 +136,7 @@ func requireSignedPlaceholder(t *testing.T, cluster *be.ClusterBTE, item Transac
 
 func TestSignedMockPlaceholderUsesEIP7623CarrierGasLimit(t *testing.T) {
 	calldata := buildPlaceholderCalldata(1, "0xabc", 21_000, []byte{0x00, 0x01, 0x02})
-	_, summary, err := signMockPlaceholderTx(0, calldata, "100")
+	_, summary, err := signMockPlaceholderTx(0, calldata, "100", 0)
 	if err != nil {
 		t.Fatalf("sign mock placeholder: %v", err)
 	}
@@ -145,10 +145,24 @@ func TestSignedMockPlaceholderUsesEIP7623CarrierGasLimit(t *testing.T) {
 	}
 }
 
+func TestMockPlaceholderPenaltyFollowsTheReservedGasAboveTheMinimum(t *testing.T) {
+	signed, _, err := signMockPlaceholderTx(0, buildPlaceholderCalldata(1, "0xabc", 200_000, []byte{1}), "10000000000", DefaultMinPenaltyGwei)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tx types.Transaction
+	if err := tx.UnmarshalBinary(signed); err != nil {
+		t.Fatal(err)
+	}
+	if got := tx.Value().String(); got != "2000000000000000" {
+		t.Fatalf("penalty = %s wei, want 200,000 gas at 10 gwei", got)
+	}
+}
+
 // bloc-node reads this file in its own tests, so the two modules cannot drift
 // apart on the placeholder format.
 func TestMockPlaceholderMatchesTheFormatNodesCheck(t *testing.T) {
-	signed, _, err := signMockPlaceholderTx(4, buildPlaceholderCalldata(9, "0xabc", 200_000, []byte("ciphertext")), "7")
+	signed, _, err := signMockPlaceholderTx(4, buildPlaceholderCalldata(9, "0xabc", 200_000, []byte("ciphertext")), "7", DefaultMinPenaltyGwei)
 	if err != nil {
 		t.Fatal(err)
 	}

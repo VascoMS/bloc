@@ -14,6 +14,9 @@ var placeholderSelector = []byte{0x70, 0x68, 0x6c, 0x64} // "phld"
 // target gas words that precede the ciphertext.
 const placeholderHeaderSize = 4 + 3*32
 
+// DefaultMinPenaltyGwei is 0.001 ETH, the default that bloc-node uses.
+const DefaultMinPenaltyGwei = 1_000_000
+
 func ClassifyAndParse(tx *Transaction) {
 	tx.Kind = TxKindPlaintext
 	tx.Placeholder = nil

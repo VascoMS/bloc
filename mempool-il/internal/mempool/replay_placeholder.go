@@ -20,6 +20,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	ethcrypto "github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 	"go.dedis.ch/kyber/v4/pairing/bls12381/kilic"
 )
 
@@ -29,6 +30,8 @@ type ReplayPlaceholderConfig struct {
 	ClusterPath string
 	Slot        uint64
 	Loop        bool
+	// MinPenaltyGwei is the least penalty the cluster accepts.
+	MinPenaltyGwei uint64
 }
 
 // ReplayPlaceholderClient turns real signed Ethereum target transactions into
@@ -43,6 +46,8 @@ type ReplayPlaceholderClient struct {
 	mu        sync.Mutex
 	slot      uint64
 	loop      bool
+
+	minPenaltyGwei uint64
 }
 
 // NewReplayPlaceholderClient loads a target-transaction corpus and encrypts it
@@ -73,6 +78,8 @@ func NewReplayPlaceholderClient(cfg ReplayPlaceholderConfig) (*ReplayPlaceholder
 		cache:     map[uint64][]Transaction{},
 		slot:      cfg.Slot,
 		loop:      cfg.Loop,
+
+		minPenaltyGwei: cfg.MinPenaltyGwei,
 	}, nil
 }
 
@@ -91,7 +98,7 @@ func (c *ReplayPlaceholderClient) FetchSlot(_ context.Context, slot uint64) ([]T
 	}
 	items := make([]Transaction, 0, len(c.targets))
 	for i, target := range c.targets {
-		item, err := buildMockPlaceholder(target, i, slot, c.cluster, c.encryptor)
+		item, err := buildMockPlaceholder(target, i, slot, c.minPenaltyGwei, c.cluster, c.encryptor)
 		if err != nil {
 			return nil, fmt.Errorf("mock placeholder %d: %w", i, err)
 		}
@@ -261,12 +268,12 @@ func newReplayEncryptor(cluster replayCluster) (*be.ClusterBTE, error) {
 	return be.NewNode(btd, pk, be.SecretShare{}, cluster.N, cluster.Threshold), nil
 }
 
-func buildMockPlaceholder(target parsedTargetTx, index int, slot uint64, cluster replayCluster, encryptor *be.ClusterBTE) (Transaction, error) {
+func buildMockPlaceholder(target parsedTargetTx, index int, slot, minPenaltyGwei uint64, cluster replayCluster, encryptor *be.ClusterBTE) (Transaction, error) {
 	encoded, err := encryptReplayTarget(target, index, slot, cluster, encryptor)
 	if err != nil {
 		return Transaction{}, err
 	}
-	return buildMockPlaceholderFromCiphertext(target, index, slot, encoded)
+	return buildMockPlaceholderFromCiphertext(target, index, slot, minPenaltyGwei, encoded)
 }
 
 func encryptReplayTarget(target parsedTargetTx, index int, slot uint64, cluster replayCluster, encryptor *be.ClusterBTE) ([]byte, error) {
@@ -291,9 +298,9 @@ func encryptForMockAccount(encryptor *be.ClusterBTE, raw []byte, index, bMax int
 	return encryptor.EncryptTxFor(raw, index%bMax, ethcrypto.PubkeyToAddress(key.PublicKey).Bytes())
 }
 
-func buildMockPlaceholderFromCiphertext(target parsedTargetTx, index int, slot uint64, encoded []byte) (Transaction, error) {
+func buildMockPlaceholderFromCiphertext(target parsedTargetTx, index int, slot, minPenaltyGwei uint64, encoded []byte) (Transaction, error) {
 	calldata := buildPlaceholderCalldata(slot, target.Summary.Hash, target.Summary.Gas, encoded)
-	placeholderRaw, placeholderSummary, err := signMockPlaceholderTx(index, calldata, target.Summary.EffectiveFeePerGasWei)
+	placeholderRaw, placeholderSummary, err := signMockPlaceholderTx(index, calldata, target.Summary.EffectiveFeePerGasWei, minPenaltyGwei)
 	if err != nil {
 		return Transaction{}, err
 	}
@@ -329,7 +336,7 @@ func buildPlaceholderCalldata(slot uint64, targetHash string, requestedGas uint6
 	return append(out, encryptedPayload...)
 }
 
-func signMockPlaceholderTx(index int, calldata []byte, feeWei string) ([]byte, txSummary, error) {
+func signMockPlaceholderTx(index int, calldata []byte, feeWei string, minPenaltyGwei uint64) ([]byte, txSummary, error) {
 	fee := parseDecimalBig(feeWei)
 	if fee.Sign() <= 0 {
 		fee = big.NewInt(1)
@@ -349,6 +356,11 @@ func signMockPlaceholderTx(index int, calldata []byte, feeWei string) ([]byte, t
 		return nil, txSummary{}, err
 	}
 	penalty := new(big.Int).SetUint64(max(gas, parsed.RequestedGas))
+	penalty.Mul(penalty, fee)
+	minimum := new(big.Int).SetUint64(minPenaltyGwei)
+	if minimum.Mul(minimum, big.NewInt(params.GWei)); penalty.Cmp(minimum) < 0 {
+		penalty = minimum
+	}
 	tx := types.NewTx(&types.DynamicFeeTx{
 		ChainID:   big.NewInt(1337),
 		Nonce:     uint64(index),
@@ -356,7 +368,7 @@ func signMockPlaceholderTx(index int, calldata []byte, feeWei string) ([]byte, t
 		GasFeeCap: fee,
 		Gas:       gas,
 		To:        &to,
-		Value:     penalty.Mul(penalty, fee),
+		Value:     penalty,
 		Data:      calldata,
 	})
 	signed, err := types.SignTx(tx, types.LatestSignerForChainID(big.NewInt(1337)), key)

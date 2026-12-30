@@ -65,6 +65,8 @@ go run ./cmd/service \
 - `-encrypted-corpus`: immutable cluster-specific artifact for measured replay
 - `-corpus` and `-cluster-config`: development-only inputs for
   `replay-placeholder-dev`
+- `-min-penalty-gwei`: least penalty of the mock placeholders (default 0.001 ETH);
+  must be at least the cluster's `blockspace.min_penalty_gwei`
 
 When `-max-gas=0`, the service uses `2 * max_block_gas`.
 

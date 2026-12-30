@@ -421,7 +421,7 @@ func TestSlotLimitsAFloodingListToItsShare(t *testing.T) {
 func TestSlotNeverDecryptsACopiedCiphertext(t *testing.T) {
 	f := newByzantineFixture(t)
 	raw, _ := demoTx(t, "honest-1")
-	copied, err := placeholder.Parse(f.item("honest-1", 1, 1, nil), 1)
+	copied, err := placeholder.Parse(f.item("honest-1", 1, 1, nil), 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

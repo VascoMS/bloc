@@ -507,7 +507,7 @@ func (n *Node) signPlaceholder(raw []byte, index int, gas uint64, fee *big.Int) 
 		return nil, "", err
 	}
 	signed, err := placeholder.Sign(placeholder.Request{
-		Slot: n.id, TargetHash: ethcrypto.Keccak256Hash(raw), TargetGas: gas, FeePerGas: fee, Ciphertext: encoded,
+		Slot: n.id, TargetHash: ethcrypto.Keccak256Hash(raw), TargetGas: gas, FeePerGas: fee, MinPenaltyGwei: n.cfg.Blockspace.MinPenaltyGwei, Ciphertext: encoded,
 	}, key)
 	return signed, account.Hex(), err
 }

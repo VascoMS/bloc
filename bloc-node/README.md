@@ -76,7 +76,8 @@ All correct operators should report the same `batch_id`, merged-set hash, select
 - the BTE public key plus the path and SHA-256 of public `cluster.crs`,
 - one `secrets/operator-<id>.json` containing only that operator's
   trusted-dealer BTE share and libp2p private key,
-- blockspace caps and defaults,
+- blockspace caps and defaults, including the minimum placeholder penalty
+  (`--min-penalty-gwei`, 0.001 ETH by default; `mempool-il` has a matching flag),
 - provider mode, mempool URL, and mempool request timeout,
 - each operator's public BTE verification key, used to check share proofs (configs
   generated before these existed must be regenerated),

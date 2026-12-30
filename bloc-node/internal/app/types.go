@@ -22,6 +22,7 @@ const (
 	defaultMaxCombineWorkers                    = 1
 	defaultMaxDecodeWorkers                     = 1
 	defaultMempoolTimeoutMS               int64 = 2000
+	defaultMinPenaltyGwei                       = 1_000_000 // 0.001 ETH
 	maximumMempoolTimeoutMS               int64 = (1<<63 - 1) / int64(time.Millisecond)
 	absoluteMaxProposalBytes                    = 32 << 20
 	absoluteMaxEnvelopeBytes                    = 64 << 20

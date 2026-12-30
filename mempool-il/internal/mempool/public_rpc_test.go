@@ -28,7 +28,7 @@ func (s staticRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 // serves for it, which leaves out the signed bytes.
 func mempoolPlaceholder(t *testing.T) (raw, asJSON string) {
 	t.Helper()
-	signed, _, err := signMockPlaceholderTx(1, buildPlaceholderCalldata(5, "0xabc", 100_000, []byte("ciphertext")), "7")
+	signed, _, err := signMockPlaceholderTx(1, buildPlaceholderCalldata(5, "0xabc", 100_000, []byte("ciphertext")), "7", 0)
 	if err != nil {
 		t.Fatal(err)
 	}

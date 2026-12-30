@@ -58,6 +58,7 @@ type corpusCampaignBlockspace struct {
 	MaxDecryptedGas uint64 `json:"max_decrypted_gas"`
 	MaxDecryptedTxs int    `json:"max_decrypted_txs"`
 	DefaultTxGas    uint64 `json:"default_tx_gas"`
+	MinPenaltyGwei  uint64 `json:"min_penalty_gwei"`
 }
 
 type corpusCampaignLimits struct {
@@ -110,19 +111,22 @@ type encryptedCorpusSecret struct {
 }
 
 type EncryptedCorpusSource struct {
-	manifest *EncryptedCorpusManifest
+	manifest       *EncryptedCorpusManifest
+	minPenaltyGwei uint64
 
 	mu         sync.Mutex
 	signedSlot uint64
 	signed     []Transaction
 }
 
-func NewEncryptedCorpusSource(path string) (*EncryptedCorpusSource, error) {
+// NewEncryptedCorpusSource serves the corpus with placeholders that pay at least
+// the given penalty.
+func NewEncryptedCorpusSource(path string, minPenaltyGwei uint64) (*EncryptedCorpusSource, error) {
 	manifest, err := LoadEncryptedCorpus(path)
 	if err != nil {
 		return nil, err
 	}
-	return &EncryptedCorpusSource{manifest: manifest}, nil
+	return &EncryptedCorpusSource{manifest: manifest, minPenaltyGwei: minPenaltyGwei}, nil
 }
 
 func (source *EncryptedCorpusSource) Fetch(_ context.Context) ([]Transaction, error) {
@@ -176,7 +180,7 @@ func (source *EncryptedCorpusSource) signForSlot(slot uint64, count int) ([]Tran
 			go func() {
 				defer workers.Done()
 				for i := int(next.Add(1) - 1); i < count; i = int(next.Add(1) - 1) {
-					signed[i], errs[i] = source.manifest.Candidates[i].signForSlot(slot)
+					signed[i], errs[i] = source.manifest.Candidates[i].signForSlot(slot, source.minPenaltyGwei)
 				}
 			}()
 		}
@@ -193,7 +197,7 @@ func (source *EncryptedCorpusSource) signForSlot(slot uint64, count int) ([]Tran
 	return out, nil
 }
 
-func (candidate EncryptedCorpusCandidate) signForSlot(slot uint64) (Transaction, error) {
+func (candidate EncryptedCorpusCandidate) signForSlot(slot, minPenaltyGwei uint64) (Transaction, error) {
 	template := candidate.Transaction
 	if template.Placeholder == nil {
 		return Transaction{}, fmt.Errorf("candidate %d has no placeholder", candidate.Position)
@@ -205,7 +209,7 @@ func (candidate EncryptedCorpusCandidate) signForSlot(slot uint64) (Transaction,
 	return buildMockPlaceholderFromCiphertext(parsedTargetTx{Summary: txSummary{
 		Hash: candidate.TargetTxHash, Gas: template.Placeholder.RequestedGas, EffectiveFeePerGasWei: candidate.EffectiveFeePerGasWei,
 		Type: template.TargetTxType, SizeBytes: candidate.TargetTxSizeBytes,
-	}}, candidate.Position, slot, ciphertext)
+	}}, candidate.Position, slot, minPenaltyGwei, ciphertext)
 }
 
 func cloneCorpusTransaction(transaction Transaction) Transaction {
@@ -295,9 +299,9 @@ func GenerateEncryptedCorpus(options EncryptedCorpusOptions) (*EncryptedCorpusMa
 		if marshalErr != nil {
 			return nil, fmt.Errorf("marshal target %d: %w", position, marshalErr)
 		}
-		// The slot is not known yet, so this template targets slot 0 and FetchSlot
-		// signs the real placeholder.
-		item, placeholderErr := buildMockPlaceholderFromCiphertext(target, position, 0, encoded)
+		// The slot and minimum penalty are not known yet, so this template targets
+		// slot 0 and FetchSlot signs the real placeholder.
+		item, placeholderErr := buildMockPlaceholderFromCiphertext(target, position, 0, 0, encoded)
 		if placeholderErr != nil {
 			return nil, fmt.Errorf("build placeholder %d: %w", position, placeholderErr)
 		}

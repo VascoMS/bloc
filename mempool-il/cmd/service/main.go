@@ -23,6 +23,7 @@ func main() {
 		encryptedCorpusPath = flag.String("encrypted-corpus", "", "immutable encrypted-corpus artifact")
 		corpusPath          = flag.String("corpus", "", "development-only plaintext corpus for replay-placeholder-dev")
 		clusterPath         = flag.String("cluster-config", "", "development-only cluster config for replay-placeholder-dev")
+		minPenaltyGwei      = flag.Uint64("min-penalty-gwei", mempool.DefaultMinPenaltyGwei, "least penalty of mock placeholders in gwei; at least the cluster's blockspace.min_penalty_gwei")
 		listenAddr          = flag.String("listen", ":8080", "HTTP listen address")
 		pollInterval        = flag.Duration("poll-interval", 2*time.Second, "mempool polling interval")
 		maxTxs              = flag.Int("max-items", 128, "max inclusion list tx count")
@@ -48,7 +49,7 @@ func main() {
 		source = mempool.NewAlchemyPendingClient(*rpcURL, httpClient, *alchemyTTL)
 	case "encrypted-corpus":
 		var err error
-		encryptedSource, err := mempool.NewEncryptedCorpusSource(*encryptedCorpusPath)
+		encryptedSource, err := mempool.NewEncryptedCorpusSource(*encryptedCorpusPath, *minPenaltyGwei)
 		if err != nil {
 			log.Fatalf("load encrypted-corpus source: %v", err)
 		}
@@ -59,6 +60,8 @@ func main() {
 		replaySource, err := mempool.NewReplayPlaceholderClient(mempool.ReplayPlaceholderConfig{
 			CorpusPath:  *corpusPath,
 			ClusterPath: *clusterPath,
+
+			MinPenaltyGwei: *minPenaltyGwei,
 		})
 		if err != nil {
 			log.Fatalf("load replay-placeholder source: %v", err)

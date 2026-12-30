@@ -27,6 +27,7 @@ func genConfig(args []string) error {
 	maxDecryptedGas := fs.Uint64("max-decrypted-gas", 0, "maximum gas to decrypt per slot; 0 means uncapped")
 	maxDecryptedTxs := fs.Int("max-decrypted-txs", 0, "maximum transactions to decrypt per slot; 0 means bmax")
 	defaultTxGas := fs.Uint64("default-tx-gas", 21000, "default gas assigned to raw/synthetic submissions")
+	minPenaltyGwei := fs.Uint64("min-penalty-gwei", defaultMinPenaltyGwei, "least penalty a placeholder must pay, in gwei; 0 uses the default")
 	maxProposalBytes := fs.Int("max-proposal-bytes", defaultMaxProposalBytes, "maximum encoded inclusion-list proposal bytes")
 	maxEnvelopeBytes := fs.Int("max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
 	maxCombineAttempts := fs.Int("max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
@@ -129,6 +130,7 @@ func genConfig(args []string) error {
 			MaxDecryptedGas: *maxDecryptedGas,
 			MaxDecryptedTxs: *maxDecryptedTxs,
 			DefaultTxGas:    *defaultTxGas,
+			MinPenaltyGwei:  *minPenaltyGwei,
 		},
 		Provider: provider,
 		Network:  network,
@@ -137,6 +139,7 @@ func genConfig(args []string) error {
 			ACSTrace: *acsTrace,
 		},
 	}
+	normalizeMinPenalty(&cfg.Blockspace)
 	secrets := make([]NodeSecretConfig, 0, *nodes)
 	templates, err := resolveAddressTemplates(*addressMode, *httpListenTemplate, *httpAdvertiseTemplate, *p2pListenTemplate, *p2pAdvertiseTemplate)
 	if err != nil {

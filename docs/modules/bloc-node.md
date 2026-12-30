@@ -167,7 +167,10 @@ an access list, whose calldata is:
 
 `Parse` requires the active slot, a nonempty ciphertext, a gas limit that covers
 the calldata floor (`21,000 + 10` per token), a tip no higher than the fee, and a
-value of at least `reserved gas * max fee`. **Reserved gas** is the larger of the
+value of at least `reserved gas * max fee` and at least
+`blockspace.min_penalty_gwei` (0.001 ETH by default). The minimum keeps garbage
+from being almost free when fees are low. Every operator must use the same value,
+or their batches differ. **Reserved gas** is the larger of the
 target gas and the placeholder's own gas limit, because either transaction may end
 up in the block. A placeholder for a small transaction therefore reserves more
 than that transaction needs (about 73,000 gas for a 256-byte one).
@@ -681,6 +684,8 @@ Run `go test ./...` from `bloc-node`.
 - The penalty contract is designed but not built, the decrypted transaction's
   sender and nonce are not compared with its placeholder, and unused reserved gas
   is not charged.
+- The minimum penalty is one fixed amount. It does not deter an attacker who gains
+  more from a spoiled block than the garbage costs (decision 0044).
 - An entry that claims more gas than one list quota is never selected, and an
   operator that alone holds many entries can place only its quota per slot.
 - There is no slot deadline. A slot still waits if ACS does not decide or fewer

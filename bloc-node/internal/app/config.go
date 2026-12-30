@@ -213,6 +213,7 @@ func normalizeConfig(cfg *ConfigFile) {
 	if cfg.Blockspace.DefaultTxGas == 0 {
 		cfg.Blockspace.DefaultTxGas = 21000
 	}
+	normalizeMinPenalty(&cfg.Blockspace)
 	normalizeProviderConfig(&cfg.Provider)
 	normalizeNetworkConfig(&cfg.Network)
 	defaults := defaultResourceLimits()
@@ -233,6 +234,13 @@ func normalizeConfig(cfg *ConfigFile) {
 	}
 	for i := range cfg.Nodes {
 		normalizeNodeConfig(&cfg.Nodes[i])
+	}
+}
+
+// normalizeMinPenalty applies the default when no minimum penalty is configured.
+func normalizeMinPenalty(blockspace *BlockspaceConfig) {
+	if blockspace.MinPenaltyGwei == 0 {
+		blockspace.MinPenaltyGwei = defaultMinPenaltyGwei
 	}
 }
 

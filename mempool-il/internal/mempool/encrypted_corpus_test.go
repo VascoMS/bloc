@@ -301,7 +301,7 @@ func TestEncryptedCorpusSourceReturnsImmutablePrefixesAcrossSlots(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("generate encrypted corpus: %v", err)
 	}
-	source, err := NewEncryptedCorpusSource(outputPath)
+	source, err := NewEncryptedCorpusSource(outputPath, DefaultMinPenaltyGwei)
 	if err != nil {
 		t.Fatalf("load source: %v", err)
 	}
@@ -378,7 +378,7 @@ func writeEncryptedCorpusTestCluster(t *testing.T, bmax, n, threshold int) (stri
 		"bmax": bmax, "n": n, "threshold": threshold,
 		"crs_file": "cluster.crs", "crs_sha256": hashHex(crs),
 		"public_key_hex": hex.EncodeToString(pkBytes),
-		"blockspace":     map[string]any{"max_decrypted_txs": bmax, "default_tx_gas": 21000},
+		"blockspace":     map[string]any{"max_decrypted_txs": bmax, "default_tx_gas": 21000, "min_penalty_gwei": DefaultMinPenaltyGwei},
 		"limits": map[string]any{
 			"max_proposal_bytes":                 8388608,
 			"max_envelope_bytes":                 16777216,
@@ -431,7 +431,7 @@ func TestEncryptedCorpusSignsPlaceholdersForTheRequestedSlot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := NewEncryptedCorpusSource(outputPath)
+	source, err := NewEncryptedCorpusSource(outputPath, DefaultMinPenaltyGwei)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -444,7 +444,7 @@ func TestEncryptedCorpusSignsPlaceholdersForTheRequestedSlot(t *testing.T) {
 			t.Fatalf("slot %d: %d transactions with prefix id %s", slot, len(page.Transactions), page.EncryptedPrefixSetID)
 		}
 		for i, item := range page.Transactions {
-			requireSignedPlaceholder(t, cluster, item, slot)
+			requireSignedPlaceholder(t, cluster, item, slot, "1000000000000000")
 			if item.EncryptedPayloadHex != manifest.Candidates[i].CiphertextHex || item.From != manifest.Candidates[i].Transaction.From {
 				t.Fatalf("slot %d changed the ciphertext or account of candidate %d", slot, i)
 			}

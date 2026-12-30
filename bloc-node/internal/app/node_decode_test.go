@@ -114,6 +114,7 @@ func TestSubmittedTransactionBecomesAValidPlaceholder(t *testing.T) {
 	node, _ := decodeMetricsTestNode(t, 0)
 	node.phase = slotPrepared
 	node.seenPending = map[string]bool{}
+	node.cfg.Blockspace.MinPenaltyGwei = defaultMinPenaltyGwei
 	raw, summary := demoTx(t, "submitted")
 	submit := func(body string) int {
 		request := httptest.NewRequest(http.MethodPost, "/tx", strings.NewReader(body))
@@ -137,7 +138,7 @@ func TestSubmittedTransactionBecomesAValidPlaceholder(t *testing.T) {
 	if err != nil || len(list.Items) != 1 {
 		t.Fatalf("listed %d placeholders: %v", len(list.Items), err)
 	}
-	got, err := placeholder.Parse(list.Items[0], 1)
+	got, err := placeholder.Parse(list.Items[0], 1, defaultMinPenaltyGwei)
 	if err != nil {
 		t.Fatal(err)
 	}

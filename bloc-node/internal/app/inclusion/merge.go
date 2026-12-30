@@ -65,7 +65,7 @@ const senderBatch = 64
 // not on the order of the lists or the number of workers.
 func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax, workers int) MergedEncryptedSet {
 	maxTxs := EffectiveMaxDecryptedTxs(blockspace, bmax)
-	candidates := collectCandidates(slot, lists)
+	candidates := collectCandidates(slot, lists, blockspace.MinPenaltyGwei)
 	quotas := newListQuotas(len(lists), maxTxs, blockspace.MaxDecryptedGas)
 
 	selected := make([]SelectedPlaceholder, 0, min(maxTxs, len(candidates)))
@@ -111,10 +111,10 @@ func Merge(slot uint64, lists []InclusionList, blockspace BlockspaceConfig, bmax
 
 // KeepValid returns the placeholders an honest operator may list for the slot,
 // at most one per account, and a reason for every other one.
-func KeepValid(slot uint64, items [][]byte, workers int) ([][]byte, []error) {
+func KeepValid(slot uint64, items [][]byte, minPenaltyGwei uint64, workers int) ([][]byte, []error) {
 	candidates := make([]mergeCandidate, len(items))
 	for i, signed := range items {
-		candidates[i].item, candidates[i].err = placeholder.Parse(signed, slot)
+		candidates[i].item, candidates[i].err = placeholder.Parse(signed, slot, minPenaltyGwei)
 		candidates[i].recovered = candidates[i].err != nil
 	}
 	recoverSenders(candidates, len(candidates), workers, func(*mergeCandidate) bool { return true })
@@ -173,7 +173,7 @@ func recoverSenders(candidates []mergeCandidate, limit, workers int, filter func
 
 // collectCandidates returns the distinct well-formed placeholders in selection
 // order: by descending maximum fee, then by their signed bytes.
-func collectCandidates(slot uint64, lists []InclusionList) []mergeCandidate {
+func collectCandidates(slot uint64, lists []InclusionList, minPenaltyGwei uint64) []mergeCandidate {
 	var candidates []mergeCandidate
 	known := make(map[string]int)
 	for position, list := range rotateLists(slot, lists) {
@@ -181,7 +181,7 @@ func collectCandidates(slot uint64, lists []InclusionList) []mergeCandidate {
 			index, seen := known[string(signed)]
 			if !seen {
 				index = -1
-				if item, err := placeholder.Parse(signed, slot); err == nil {
+				if item, err := placeholder.Parse(signed, slot, minPenaltyGwei); err == nil {
 					index = len(candidates)
 					candidates = append(candidates, mergeCandidate{item: item})
 				}

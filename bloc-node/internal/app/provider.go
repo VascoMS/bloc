@@ -36,7 +36,7 @@ func (n *Node) buildInclusionList() (InclusionList, error) {
 		return InclusionList{}, err
 	}
 	var rejected []error
-	list.Items, rejected = inclusion.KeepValid(n.id, list.Items, n.cfg.Limits.MaxDecodeWorkers)
+	list.Items, rejected = inclusion.KeepValid(n.id, list.Items, n.cfg.Blockspace.MinPenaltyGwei, n.cfg.Limits.MaxDecodeWorkers)
 	for _, reason := range rejected {
 		log.Printf("event=placeholder_rejected node_id=%d slot=%d reason=%q", n.self.ID, n.id, reason)
 	}

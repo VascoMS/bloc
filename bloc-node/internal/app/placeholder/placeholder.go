@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 	ethcrypto "github.com/ethereum/go-ethereum/crypto"
+	"github.com/ethereum/go-ethereum/params"
 )
 
 // The calldata is the selector "phld", three 32-byte words (target slot, hash of
@@ -55,7 +56,7 @@ type Placeholder struct {
 // Parse decodes a placeholder and checks that it can charge its sender in the
 // given slot. It does not recover the sender, which costs far more than every
 // other check together, and cannot check that the account holds enough ETH.
-func Parse(signedTx []byte, slot uint64) (Placeholder, error) {
+func Parse(signedTx []byte, slot, minPenaltyGwei uint64) (Placeholder, error) {
 	tx := new(types.Transaction)
 	if err := tx.UnmarshalBinary(signedTx); err != nil {
 		return Placeholder{}, fmt.Errorf("decode placeholder: %w", err)
@@ -96,7 +97,7 @@ func Parse(signedTx []byte, slot uint64) (Placeholder, error) {
 		return Placeholder{}, fmt.Errorf("placeholder gas limit %d is below the required %d", tx.Gas(), minimum)
 	}
 	gas := max(tx.Gas(), targetGas.Uint64())
-	if minimum := penalty(gas, fee); value.Cmp(minimum) < 0 {
+	if minimum := penalty(gas, fee, minPenaltyGwei); value.Cmp(minimum) < 0 {
 		return Placeholder{}, fmt.Errorf("placeholder penalty %s is below the required %s", value, minimum)
 	}
 	return Placeholder{
@@ -132,7 +133,9 @@ type Request struct {
 	TargetHash common.Hash
 	TargetGas  uint64
 	FeePerGas  *big.Int
-	Ciphertext []byte
+	// MinPenaltyGwei is the least penalty the operators accept.
+	MinPenaltyGwei uint64
+	Ciphertext     []byte
 }
 
 // Sign builds a placeholder that reserves enough gas for either transaction and
@@ -167,13 +170,20 @@ func Unsigned(request Request) *types.DynamicFeeTx {
 		GasFeeCap: fee,
 		Gas:       gas,
 		To:        &to,
-		Value:     penalty(max(gas, request.TargetGas), fee),
+		Value:     penalty(max(gas, request.TargetGas), fee, request.MinPenaltyGwei),
 		Data:      data,
 	}
 }
 
-func penalty(gas uint64, fee *big.Int) *big.Int {
-	return new(big.Int).Mul(new(big.Int).SetUint64(gas), fee)
+// penalty prices the reserved gas at the maximum fee. The minimum applies when
+// fees are so low that this would make garbage almost free.
+func penalty(gas uint64, fee *big.Int, minPenaltyGwei uint64) *big.Int {
+	price := new(big.Int).Mul(new(big.Int).SetUint64(gas), fee)
+	minimum := new(big.Int).Mul(new(big.Int).SetUint64(minPenaltyGwei), big.NewInt(params.GWei))
+	if price.Cmp(minimum) < 0 {
+		return minimum
+	}
+	return price
 }
 
 // minimumGas is the least gas limit Ethereum accepts for this calldata (the

@@ -182,7 +182,8 @@ selected entry it:
 The measured source loads and validates that artifact at startup and returns
 bounded prefixes without encrypting again. A placeholder is valid for one slot
 only, so `FetchSlot` signs the prefix for the requested slot in parallel and keeps
-the latest slot. Signing 512 placeholders added about 7 ms to a request on a
+the latest slot. It raises the penalty to `-min-penalty-gwei` where needed, so
+corpora do not depend on that setting. Signing 512 placeholders added about 7 ms to a request on a
 laptop. Ciphertexts, accounts, and corpus identities do not change between slots.
 result. Later requests return a shallow copy of the cached transaction slice.
 Encryption is randomized, so the cached value is stable within a process but a

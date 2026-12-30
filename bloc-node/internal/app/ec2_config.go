@@ -35,6 +35,7 @@ type ec2ConfigOptions struct {
 	MaxDecryptedGas  uint64
 	MaxDecryptedTxs  int
 	DefaultTxGas     uint64
+	MinPenaltyGwei   uint64
 	Limits           ResourceLimits
 	PrometheusURL    string
 	GrafanaURL       string
@@ -117,6 +118,7 @@ func parseEC2ConfigOptions(args []string) (ec2ConfigOptions, error) {
 	fs.Uint64Var(&options.MaxDecryptedGas, "max-decrypted-gas", 0, "maximum gas to decrypt per slot; 0 means uncapped")
 	fs.IntVar(&options.MaxDecryptedTxs, "max-decrypted-txs", 0, "maximum transactions to decrypt per slot; 0 means bmax")
 	fs.Uint64Var(&options.DefaultTxGas, "default-tx-gas", 21000, "default gas assigned to raw/synthetic submissions")
+	fs.Uint64Var(&options.MinPenaltyGwei, "min-penalty-gwei", defaultMinPenaltyGwei, "least penalty a placeholder must pay, in gwei; 0 uses the default")
 	fs.IntVar(&options.Limits.MaxProposalBytes, "max-proposal-bytes", defaultMaxProposalBytes, "maximum encoded inclusion-list proposal bytes")
 	fs.IntVar(&options.Limits.MaxEnvelopeBytes, "max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
 	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
@@ -253,11 +255,13 @@ func buildEC2Configs(inventory ec2Inventory, options ec2ConfigOptions) (ConfigFi
 			MaxDecryptedGas: options.MaxDecryptedGas,
 			MaxDecryptedTxs: options.MaxDecryptedTxs,
 			DefaultTxGas:    options.DefaultTxGas,
+			MinPenaltyGwei:  options.MinPenaltyGwei,
 		},
 		Provider: provider,
 		Network:  network,
 		Limits:   options.Limits,
 	}
+	normalizeMinPenalty(&cluster.Blockspace)
 	secrets := make([]NodeSecretConfig, 0, nodes)
 	remote := remoteEvalConfig{
 		NodeCount:         nodes,

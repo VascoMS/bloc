@@ -61,6 +61,7 @@ func genCampaignIdentity(args []string) error {
 	fs.Uint64Var(&options.Blockspace.MaxDecryptedGas, "max-decrypted-gas", 0, "maximum gas decrypted per slot; zero is uncapped")
 	fs.IntVar(&options.Blockspace.MaxDecryptedTxs, "max-decrypted-txs", 0, "maximum transactions decrypted per slot; zero uses BMax")
 	fs.Uint64Var(&options.Blockspace.DefaultTxGas, "default-tx-gas", 21000, "default gas assigned to raw transactions")
+	fs.Uint64Var(&options.Blockspace.MinPenaltyGwei, "min-penalty-gwei", defaultMinPenaltyGwei, "least penalty a placeholder must pay, in gwei; 0 uses the default")
 	fs.IntVar(&options.Limits.MaxProposalBytes, "max-proposal-bytes", defaultMaxProposalBytes, "maximum encoded proposal bytes")
 	fs.IntVar(&options.Limits.MaxEnvelopeBytes, "max-envelope-bytes", defaultMaxEnvelopeBytes, "maximum protobuf envelope bytes")
 	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
@@ -147,6 +148,7 @@ func buildCampaignIdentity(options campaignIdentityOptions) (campaignIdentity, [
 	if options.Blockspace.DefaultTxGas == 0 {
 		options.Blockspace.DefaultTxGas = 21000
 	}
+	normalizeMinPenalty(&options.Blockspace)
 
 	suite := newSuite()
 	crs, err := be.GeneratePublicCRS(suite, options.BMax)
@@ -220,6 +222,7 @@ func readCampaignIdentity(path string) (campaignIdentity, []byte, error) {
 	if identity.Limits.MaxDecodeWorkers == 0 && !identity.Limits.explicitZeroDecodeWorkers {
 		identity.Limits.MaxDecodeWorkers = defaultMaxDecodeWorkers
 	}
+	normalizeMinPenalty(&identity.Blockspace)
 	if err := validateCampaignIdentity(identity); err != nil {
 		return campaignIdentity{}, nil, err
 	}

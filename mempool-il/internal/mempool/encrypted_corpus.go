@@ -67,6 +67,7 @@ type corpusCampaignLimits struct {
 	MaxCombineAttemptsPerSubBatch int             `json:"max_combine_attempts_per_sub_batch"`
 	MaxCombineWorkers             int             `json:"max_combine_workers,omitempty"`
 	MaxDecodeWorkers              json.RawMessage `json:"max_decode_workers,omitempty"`
+	MaxShareWorkers               *int            `json:"max_share_workers,omitempty"`
 }
 
 type corpusCampaignOperator struct {
@@ -392,6 +393,9 @@ func readCorpusCampaignIdentity(path string) (replayCluster, error) {
 	}
 	if maxDecodeWorkers < 1 || maxDecodeWorkers > 64 {
 		return replayCluster{}, fmt.Errorf("campaign identity max_decode_workers must be in [1,64]")
+	}
+	if workers := identity.Limits.MaxShareWorkers; workers != nil && (*workers < 1 || *workers > 64) {
+		return replayCluster{}, fmt.Errorf("campaign identity max_share_workers must be in [1,64]")
 	}
 	if len(identity.Operators) != identity.N {
 		return replayCluster{}, fmt.Errorf("campaign identity has %d operators, want %d", len(identity.Operators), identity.N)

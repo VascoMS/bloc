@@ -199,6 +199,9 @@ func TestReadCorpusCampaignIdentityDecodeWorkerContract(t *testing.T) {
 		{name: "explicit false", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = false }, wantErr: "max_decode_workers"},
 		{name: "explicit zero", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = 0 }, wantErr: "max_decode_workers"},
 		{name: "above bound", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_decode_workers"] = 65 }, wantErr: "max_decode_workers"},
+		{name: "parallel share generation", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_share_workers"] = 8 }},
+		{name: "share workers above bound", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_share_workers"] = 65 }, wantErr: "max_share_workers"},
+		{name: "explicit zero share workers", mutate: func(value map[string]any) { value["limits"].(map[string]any)["max_share_workers"] = 0 }, wantErr: "max_share_workers"},
 		{name: "unknown field", mutate: func(value map[string]any) { value["limits"].(map[string]any)["unrecognized"] = true }, wantErr: "unknown field"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

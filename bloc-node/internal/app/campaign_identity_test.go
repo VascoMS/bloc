@@ -87,6 +87,7 @@ func TestCampaignIdentityCombineWorkersFlag(t *testing.T) {
 		"--bmax", "8",
 		"--max-combine-workers", "2",
 		"--max-decode-workers", "2",
+		"--max-share-workers", "3",
 		"--identity-out", filepath.Join(root, "cluster-identity.json"),
 		"--crs-out", filepath.Join(root, "cluster.crs"),
 		"--secrets-dir", filepath.Join(root, "secrets"),
@@ -100,6 +101,9 @@ func TestCampaignIdentityCombineWorkersFlag(t *testing.T) {
 	}
 	if got := identity.Limits.MaxCombineWorkers; got != 2 {
 		t.Fatalf("campaign identity max combine workers = %d, want 2", got)
+	}
+	if got := identity.Limits.MaxShareWorkers; got != 3 {
+		t.Fatalf("CLI max share workers = %d, want 3", got)
 	}
 	if got := identity.Limits.MaxDecodeWorkers; got != 2 {
 		t.Fatalf("campaign identity max decode workers = %d, want 2", got)

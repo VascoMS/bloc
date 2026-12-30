@@ -67,6 +67,7 @@ func genCampaignIdentity(args []string) error {
 	fs.IntVar(&options.Limits.MaxCombineAttemptsPerSubBatch, "max-combine-attempts-per-sub-batch", defaultMaxCombineAttemptsPerSubBatch, "no effect since shares carry proofs; accepted for existing configs")
 	fs.IntVar(&options.Limits.MaxCombineWorkers, "max-combine-workers", defaultMaxCombineWorkers, "maximum concurrent BTE combine workers")
 	fs.IntVar(&options.Limits.MaxDecodeWorkers, "max-decode-workers", defaultMaxDecodeWorkers, "maximum concurrent BTE decode workers")
+	fs.IntVar(&options.Limits.MaxShareWorkers, "max-share-workers", 0, "maximum concurrent BTE share-generation workers; 0 omits the limit and uses one")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

@@ -441,12 +441,13 @@ class FinalCampaignArtifactTests(unittest.TestCase):
             "stream_mode": stream_mode, "max_combine_workers": combine_workers,
             "max_decode_workers": decode_workers,
         })
-        regions = ["us-east-1", "eu-west-1", "eu-central-1"]
+        regions = (["us-east-1", "eu-central-1", "ap-northeast-1"] if topology == "wide-region"
+                   else ["us-east-1", "eu-west-1", "eu-central-1"])
         artifacts.write_json(root / "inventory.json", {"controller": {
             "region": "us-east-1", "zone": "us-east-1a", "instance_type": "t3.small",
         }, "nodes": [
-            {"id": i, "region": regions[i % 3] if topology == "three-region" else "us-east-1",
-             "zone": (regions[i % 3] + "a") if topology == "three-region" else "us-east-1a",
+            {"id": i, "region": regions[i % 3] if topology != "same-az" else "us-east-1",
+             "zone": (regions[i % 3] + "a") if topology != "same-az" else "us-east-1a",
              "instance_type": operator_instance_type}
             for i in range(nodes)
         ]})
@@ -836,6 +837,183 @@ class FinalCampaignArtifactTests(unittest.TestCase):
                                decode_workers=2)
         with self.assertRaisesRegex(ValueError, "matched worker counts"):
             artifacts.assert_final_phase(root, "three-region", "extension-pilot")
+
+    def make_thesis_phase(self, phase, nodes=4, batches=(8, 32, 128), topology="three-region", attempts=100, fault=None):
+        root = self.make_phase(phase, attempts=attempts, blocks_override=10, warmups_override=10,
+                               stream_mode="persistent-lanes", topology=topology, nodes=nodes, batches=batches,
+                               operator_instance_type="c8i.2xlarge", combine_workers=8, decode_workers=8)
+        cluster = json.loads((root / "generated-public/cluster.json").read_text(encoding="utf-8"))
+        cluster["limits"]["max_share_workers"] = 8
+        artifacts.write_json(root / "generated-public/cluster.json", cluster)
+        faulty = list(range(nodes - (nodes - 1) // 3, nodes)) if fault else []
+        self._change_json(root / "manifest.json", "fault_mode", fault or "none")
+        self._change_json(root / "manifest.json", "faulty_operators", faulty)
+        artifacts.write_json(root / "fault-evidence.json", {
+            "nodes": [{"id": i, "fault_argument": "--fault=" + (fault if i in faulty else "")} for i in range(nodes)],
+        })
+        return root
+
+    def test_thesis_phases_accept_their_fixed_shapes(self):
+        cases = [
+            ("thesis-matrix", 10, (8, 32, 128), "three-region", 100, None),
+            ("thesis-matrix", 7, (512,), "three-region", 100, None),
+            ("thesis-tail", 4, (32, 128), "three-region", 350, None),
+            ("thesis-regions", 10, (32, 128), "same-az", 100, None),
+            ("thesis-regions", 10, (32, 128), "wide-region", 100, None),
+            ("thesis-faults", 7, (128,), "three-region", 100, "corrupt-share"),
+        ]
+        for phase, nodes, batches, topology, attempts, fault in cases:
+            with self.subTest(phase=phase, topology=topology, batches=batches):
+                root = self.make_thesis_phase(phase, nodes, batches, topology, attempts, fault)
+                try:
+                    artifacts.assert_final_phase(root, topology, phase)
+                finally:
+                    shutil.rmtree(root)
+
+    def test_thesis_phases_reject_wrong_topology_batches_or_workers(self):
+        cases = [
+            ("thesis-matrix", (32, 128), "three-region", 100, "batch schedule"),
+            ("thesis-matrix", (8, 32, 128), "wide-region", 100, "topology"),
+            ("thesis-regions", (32, 128), "three-region", 100, "topology"),
+            ("thesis-tail", (32, 128), "three-region", 100, "repetitions"),
+        ]
+        for phase, batches, topology, attempts, message in cases:
+            with self.subTest(phase=phase, message=message):
+                root = self.make_thesis_phase(phase, 4, batches, topology, attempts)
+                try:
+                    with self.assertRaisesRegex(ValueError, message):
+                        artifacts.assert_final_phase(root, topology, phase)
+                finally:
+                    shutil.rmtree(root)
+        root = self.make_phase("thesis-matrix", attempts=100, stream_mode="persistent-lanes",
+                               topology="three-region", nodes=4)
+        with self.assertRaisesRegex(ValueError, "c8i.2xlarge"):
+            artifacts.assert_final_phase(root, "three-region", "thesis-matrix")
+
+    def test_wide_region_rejects_three_region_placement(self):
+        root = self.make_thesis_phase("thesis-regions", 4, (32, 128), "wide-region")
+        inventory = json.loads((root / "inventory.json").read_text(encoding="utf-8"))
+        inventory["nodes"][1].update(region="eu-west-1", zone="eu-west-1a")
+        artifacts.write_json(root / "inventory.json", inventory)
+        with self.assertRaisesRegex(ValueError, "wide-region placement"):
+            artifacts.assert_final_phase(root, "wide-region", "thesis-regions")
+
+    def test_fault_phase_requires_exactly_the_declared_faulty_operators(self):
+        def undeclared(root):
+            self._change_json(root / "manifest.json", "fault_mode", "none")
+
+        def wrong_operators(root):
+            self._change_json(root / "manifest.json", "faulty_operators", [0])
+
+        def no_evidence(root):
+            (root / "fault-evidence.json").unlink()
+
+        def honest_container(root):
+            path = root / "fault-evidence.json"
+            evidence = json.loads(path.read_text(encoding="utf-8"))
+            evidence["nodes"][3]["fault_argument"] = "--fault="
+            artifacts.write_json(path, evidence)
+
+        for mutate in (undeclared, wrong_operators, no_evidence, honest_container):
+            with self.subTest(mutate=mutate.__name__):
+                root = self.make_thesis_phase("thesis-faults", 4, (128,), fault="omit-proposal")
+                mutate(root)
+                try:
+                    with self.assertRaisesRegex(ValueError, "fault"):
+                        artifacts.assert_final_phase(root, "three-region", "thesis-faults")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_thesis_phase_requires_parallel_share_generation(self):
+        root = self.make_thesis_phase("thesis-matrix", 4)
+        path = root / "generated-public/cluster.json"
+        cluster = json.loads(path.read_text(encoding="utf-8"))
+        del cluster["limits"]["max_share_workers"]
+        artifacts.write_json(path, cluster)
+        with self.assertRaisesRegex(ValueError, "share workers"):
+            artifacts.assert_final_phase(root, "three-region", "thesis-matrix")
+
+    def test_only_omitted_lists_may_shrink_the_batch(self):
+        for fault, selected, accepted in (("omit-proposal", 86, True), ("omit-proposal", 85, False),
+                                          ("withhold-share", 127, False)):
+            with self.subTest(fault=fault, selected=selected):
+                root = self.make_thesis_phase("thesis-faults", 4, (128,), fault=fault)
+                path = root / "scenarios/controller/results/run_measurements.csv"
+                rows = artifacts.read_csv(path)
+                rows[0]["selected_ciphertexts"] = str(selected)
+                artifacts.write_csv(path, rows, list(rows[0]))
+                try:
+                    if accepted:
+                        artifacts.assert_final_phase(root, "three-region", "thesis-faults")
+                    else:
+                        with self.assertRaisesRegex(ValueError, "wrong transaction count"):
+                            artifacts.assert_final_phase(root, "three-region", "thesis-faults")
+                finally:
+                    shutil.rmtree(root)
+
+    def test_non_fault_phase_rejects_injected_faults(self):
+        root = self.make_thesis_phase("thesis-matrix", 4, (8, 32, 128), fault="withhold-share")
+        with self.assertRaisesRegex(ValueError, "fault"):
+            artifacts.assert_final_phase(root, "three-region", "thesis-matrix")
+
+    def test_thesis_set_accepts_one_complete_launch_per_planned_run(self):
+        plan, results = self.make_thesis_set()
+        self.assertEqual(artifacts.assert_thesis_set(plan, results)["runs"], 2)
+
+    def test_thesis_set_rejects_mixed_builds_bundles_and_incomplete_coverage(self):
+        def other_source(results):
+            root = results / "bloc-ec2-thesis-a"
+            for name in ("manifest.json", "frozen-inputs.json"):
+                self._change_json(root / name, "source_sha", "d" * 40)
+
+        def other_image(results):
+            root = results / "bloc-ec2-thesis-a"
+            image = "123456789012.dkr.ecr.us-east-1.amazonaws.com/bloc-node@sha256:" + "f" * 64
+            for name in ("manifest.json", "frozen-inputs.json"):
+                self._change_json(root / name, "bloc_image", image)
+
+        def other_bundle(results):
+            root = results / "bloc-ec2-thesis-a"
+            for name in ("manifest.json", "frozen-inputs.json"):
+                self._change_json(root / name, "encrypted_corpus_id", "other")
+
+        def missing(results):
+            shutil.rmtree(results / "bloc-ec2-thesis-a")
+
+        def wrong_cell(results):
+            self._change_json(results / "bloc-ec2-thesis-a" / "manifest.json", "node_count", 7)
+
+        def second_complete(results):
+            shutil.copytree(results / "bloc-ec2-thesis-a", results / "bloc-ec2-thesis-a-r2")
+
+        cases = [(other_source, "source_sha"), (other_image, "bloc_image"), (other_bundle, "bundle"),
+                 (missing, "no complete launch"), (wrong_cell, "node_count"), (second_complete, "more than one complete")]
+        for mutate, message in cases:
+            with self.subTest(mutate=mutate.__name__):
+                plan, results = self.make_thesis_set()
+                mutate(results)
+                with self.assertRaisesRegex(ValueError, message):
+                    artifacts.assert_thesis_set(plan, results)
+                shutil.rmtree(results)
+
+    def test_thesis_set_reports_failed_launches_beside_their_retry(self):
+        plan, results = self.make_thesis_set()
+        shutil.copytree(results / "bloc-ec2-thesis-a", results / "bloc-ec2-thesis-a-r2")
+        self._change_json(results / "bloc-ec2-thesis-a" / "manifest.json", "status", "invalid")
+        self.assertEqual(artifacts.assert_thesis_set(plan, results)["failed_launches"], ["bloc-ec2-thesis-a"])
+
+    def make_thesis_set(self):
+        results = self.root / "results"
+        results.mkdir()
+        runs = []
+        for run_id, topology in (("bloc-ec2-thesis-a", "same-az"), ("bloc-ec2-thesis-b", "wide-region")):
+            root = self.make_thesis_phase("thesis-regions", 4, (32, 128), topology)
+            root.rename(results / run_id)
+            runs.append({"id": run_id, "phase": "thesis-regions", "topology": topology,
+                         "node_count": 4, "batches": [32, 128], "fault_mode": "none"})
+        plan = self.root / "plan.json"
+        artifacts.write_json(plan, {"schema_version": "bloc-thesis-plan-v1", "runs": runs})
+        return plan, results
 
     def test_final_batch512_extension_full_accepts_single_batch(self):
         root = self.make_phase("extension-full", attempts=1000, blocks_override=10,

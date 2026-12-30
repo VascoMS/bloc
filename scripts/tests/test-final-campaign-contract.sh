@@ -221,6 +221,93 @@ expect_success "$runner" --topology three-region --phase extension-pilot --batch
   --stream-mode persistent-lanes --max-combine-workers 2 --validate-only
 grep -Fq 'max_decode_workers=1' "$fixture/stdout"
 
+# Thesis phases: C8i.2xlarge operators with matched 8/8 workers only.
+for specification in '4 3' '7 5' '10 7'; do
+  read -r nodes threshold <<<"$specification"
+  for bmax in 128 512; do
+    root="$fixture/thesis-n$nodes-b$bmax"
+    mkdir -p "$root"
+    printf '{"version":"bloc-campaign-bundle-v1","source_sha":"%s","bloc_image":"%s","mempool_image":"%s","n":%d,"threshold":%d,"bmax":%d,"max_combine_workers":8,"max_decode_workers":8}\n' \
+      "$source_sha" "$bloc_image" "$mempool_image" "$nodes" "$threshold" "$bmax" >"$root/bundle-manifest.json"
+    printf '%s\n' '{"limits":{"max_combine_workers":8,"max_decode_workers":8,"max_share_workers":8}}' >"$root/cluster-identity.json"
+  done
+done
+thesis_args=(--stream-mode persistent-lanes --max-combine-workers 8 --max-decode-workers 8 --operator-instance-type c8i.2xlarge --validate-only)
+for nodes in 4 7 10; do
+  thesis_cell=(--node-count "$nodes" "${common_args[@]}" "${thesis_args[@]}")
+  expect_success "$runner" --topology three-region --phase thesis-matrix --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
+  grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=8,32,128 seed=20260621 deadline=12s' "$fixture/stdout"
+  grep -Fxq 'fault=none' "$fixture/stdout"
+  expect_success "$runner" --topology three-region --phase thesis-matrix --batch-size 512 --bundle-root "$fixture/thesis-n$nodes-b512" "${thesis_cell[@]}"
+  grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=512 seed=20260621 deadline=12s' "$fixture/stdout"
+  expect_success "$runner" --topology three-region --phase thesis-tail --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
+  grep -Fq 'warmups=10 repetitions=350 blocks=10 sampler=off batches=32,128 seed=20260621 deadline=12s' "$fixture/stdout"
+  for topology in same-az wide-region; do
+    expect_success "$runner" --topology "$topology" --phase thesis-regions --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
+    grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=32,128 seed=20260621 deadline=12s' "$fixture/stdout"
+  done
+  case "$nodes" in 4) faulty=3 ;; 7) faulty=5,6 ;; 10) faulty=7,8,9 ;; esac
+  for fault in omit-proposal withhold-share corrupt-share; do
+    expect_success "$runner" --topology three-region --phase thesis-faults --fault "$fault" --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
+    grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=128 seed=20260621 deadline=12s' "$fixture/stdout"
+    grep -Fxq "fault=$fault" "$fixture/stdout"
+    grep -Fxq "faulty_operators=$faulty" "$fixture/stdout"
+    minimum=exact
+    [[ "$fault" != omit-proposal ]] || case "$nodes" in 4) minimum=86 ;; 7) minimum=78 ;; 10) minimum=76 ;; esac
+    grep -Fxq "min_selected=$minimum" "$fixture/stdout"
+  done
+done
+thesis_n4=(--bundle-root "$fixture/thesis-n4-b128" --node-count 4 "${common_args[@]}" "${thesis_args[@]}")
+expect_failure "$runner" --topology same-az --phase thesis-matrix "${thesis_n4[@]}"
+grep -Fq 'thesis-matrix requires three-region' "$fixture/stderr"
+expect_failure "$runner" --topology three-region --phase thesis-matrix --batch-size 32 "${thesis_n4[@]}"
+grep -Fq 'thesis-matrix accepts only batch size 512' "$fixture/stderr"
+expect_failure "$runner" --topology wide-region --phase thesis-tail "${thesis_n4[@]}"
+expect_failure "$runner" --topology three-region --phase thesis-regions "${thesis_n4[@]}"
+grep -Fq 'thesis-regions requires same-az or wide-region' "$fixture/stderr"
+expect_failure "$runner" --topology wide-region --phase latency "${thesis_n4[@]}"
+grep -Fq 'wide-region is restricted to thesis-regions' "$fixture/stderr"
+expect_failure "$runner" --topology same-az --phase extension-boundary --batch-size 128 "${thesis_n4[@]}"
+expect_failure "$runner" --topology three-region --phase thesis-faults "${thesis_n4[@]}"
+grep -Fq 'thesis-faults requires --fault' "$fixture/stderr"
+expect_failure "$runner" --topology three-region --phase thesis-faults --fault crash "${thesis_n4[@]}"
+grep -Fq 'thesis-faults requires --fault' "$fixture/stderr"
+expect_failure "$runner" --topology three-region --phase thesis-matrix --fault omit-proposal "${thesis_n4[@]}"
+grep -Fq 'fault injection is restricted to thesis-faults' "$fixture/stderr"
+expect_failure "$runner" --topology three-region --phase thesis-matrix --bundle-root "$fixture/n4" --node-count 4 "${common_args[@]}" --stream-mode persistent-lanes --validate-only
+grep -Fq 'thesis phases require c8i.2xlarge operators with 8/8 workers' "$fixture/stderr"
+
+cp "$fixture/thesis-n4-b128/cluster-identity.json" "$fixture/thesis-identity.saved"
+printf '%s\n' '{"limits":{"max_combine_workers":8,"max_decode_workers":8}}' >"$fixture/thesis-n4-b128/cluster-identity.json"
+expect_failure "$runner" --topology three-region --phase thesis-matrix "${thesis_n4[@]}"
+grep -Fq 'thesis bundles require 8 share workers' "$fixture/stderr"
+mv "$fixture/thesis-identity.saved" "$fixture/thesis-n4-b128/cluster-identity.json"
+
+thesis_plan="$fixture/thesis-plan.json"
+"$repo_root/deploy/ec2/plan-final-thesis-matrix.sh" >"$thesis_plan"
+"$repo_root/deploy/ec2/plan-final-thesis-matrix.sh" | cmp - "$thesis_plan"
+jq -e '
+  def slots($phase): [.runs[] | select(.phase == $phase) | .repetitions * (.batches | length)] | add;
+  def observations($n; $b): [.runs[] | select(.topology == "three-region" and .fault_mode == "none" and .node_count == $n and (.batches | index($b))) | .repetitions] | add;
+  . as $plan |
+  .schema_version == "bloc-thesis-plan-v1" and
+  (.runs | length) == 39 and ([.runs[].id] | unique | length) == 39 and
+  all(.runs[]; (.id | startswith("bloc-ec2-thesis-")) and (.id | length) <= 44) and
+  slots("thesis-matrix") == 3600 and slots("thesis-tail") == 4200 and
+  slots("thesis-regions") == 1200 and slots("thesis-faults") == 900 and
+  all([4,7,10][]; . as $n | ($plan | observations($n; 8)) == 300 and ($plan | observations($n; 512)) == 300 and
+    ($plan | observations($n; 32)) == 1000 and ($plan | observations($n; 128)) == 1000) and
+  .configuration.max_share_workers == 8 and
+  .required_vcpus == {"us-east-1":82,"eu-west-1":24,"eu-central-1":24,"ap-northeast-1":24}
+' "$thesis_plan" >/dev/null
+# Every planned launch must satisfy the live runner contract.
+while IFS=$'\t' read -r id topology phase nodes bmax batch fault; do
+  planned=(--topology "$topology" --phase "$phase" --bundle-root "$fixture/thesis-n$nodes-b$bmax" --node-count "$nodes")
+  [[ "$batch" == - ]] || planned+=(--batch-size "$batch")
+  [[ "$fault" == none ]] || planned+=(--fault "$fault")
+  expect_success "$runner" "${planned[@]}" "${common_args[@]/contract-test/$id}" "${thesis_args[@]}"
+done < <(jq -r '.runs[] | [.id,.topology,.phase,.node_count,.bmax,(if .batches == [512] then 512 else "-" end),.fault_mode] | @tsv' "$thesis_plan")
+
 expect_success "$same_wrapper" --phase latency --bundle-root "$fixture/n4" --node-count 4 "${common_args[@]}" --validate-only
 grep -Fq 'topology=same-az' "$fixture/stdout"
 expect_success "$three_wrapper" --phase latency --bundle-root "$fixture/n7" --node-count 7 "${common_args[@]}" --validate-only

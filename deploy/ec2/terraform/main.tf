@@ -262,7 +262,10 @@ resource "aws_instance" "operator" {
     http_put_response_hop_limit = 2
   }
 
-  credit_specification { cpu_credits = var.cpu_credits }
+  dynamic "credit_specification" {
+    for_each = startswith(var.operator_instance_type, "t") ? [1] : []
+    content { cpu_credits = var.cpu_credits }
+  }
   root_block_device {
     encrypted             = true
     delete_on_termination = true

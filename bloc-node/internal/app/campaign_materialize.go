@@ -161,12 +161,12 @@ func validateCampaignInventoryPlacement(topology string, controller *ec2Inventor
 		instanceType := nodes[0].InstanceType
 		allowedWorkers := (instanceType == "c8i.xlarge" && (workers == 2 || workers == 4)) ||
 			(instanceType == "c8i.2xlarge" && (workers == 4 || workers == 8))
-		if topology != "T2-three-region" ||
+		if (topology != "T0-same-az" && topology != "T2-three-region" && topology != "T3-wide-region") ||
 			(len(nodes) != 4 && len(nodes) != 7 && len(nodes) != 10) ||
 			(bundle.Identity.BMax != 128 && bundle.Identity.BMax != 512) || !allowedWorkers ||
 			bundle.Manifest.MaxDecodeWorkers != workers ||
 			bundle.Identity.Limits.MaxCombineWorkers != workers || bundle.Identity.Limits.MaxDecodeWorkers != workers {
-			return fmt.Errorf("%s operators require an n4/n7/n10 BMax-128/512 matched-worker three-region campaign", instanceType)
+			return fmt.Errorf("%s operators require an n4/n7/n10 BMax-128/512 matched-worker campaign", instanceType)
 		}
 		operatorInstanceType = instanceType
 	}
@@ -185,18 +185,21 @@ func validateCampaignInventoryPlacement(topology string, controller *ec2Inventor
 				return fmt.Errorf("same-AZ operator %d must be in us-east-1a", node.ID)
 			}
 		}
-	case "T2-three-region":
+	case "T2-three-region", "T3-wide-region":
 		if controller.Region != "us-east-1" {
-			return fmt.Errorf("three-region controller must be in us-east-1")
+			return fmt.Errorf("%s controller must be in us-east-1", topology)
 		}
 		regions := []string{"us-east-1", "eu-west-1", "eu-central-1"}
+		if topology == "T3-wide-region" {
+			regions = []string{"us-east-1", "eu-central-1", "ap-northeast-1"}
+		}
 		for _, node := range nodes {
 			if node.Region != regions[node.ID%3] || !strings.HasPrefix(node.Zone, node.Region) {
 				return fmt.Errorf("operator %d violates modulo-three placement", node.ID)
 			}
 		}
 	default:
-		return fmt.Errorf("campaign topology must be T0-same-az or T2-three-region")
+		return fmt.Errorf("campaign topology must be T0-same-az, T2-three-region, or T3-wide-region")
 	}
 	return nil
 }
@@ -206,7 +209,7 @@ func materializeCampaignConfig(args []string) error {
 	fs := flag.NewFlagSet("materialize-campaign-config", flag.ContinueOnError)
 	fs.StringVar(&options.BundleRoot, "bundle-root", "", "verified frozen campaign bundle")
 	fs.StringVar(&options.InventoryPath, "inventory", "", "Terraform inventory JSON")
-	fs.StringVar(&options.Topology, "topology", "", "T0-same-az or T2-three-region")
+	fs.StringVar(&options.Topology, "topology", "", "T0-same-az, T2-three-region, or T3-wide-region")
 	fs.StringVar(&options.ClusterOut, "cluster-out", "", "new topology-specific cluster config")
 	fs.StringVar(&options.CRSOut, "crs-out", "", "new copied public CRS path")
 	fs.StringVar(&options.RemoteEvalOut, "remote-eval-out", "", "new remote evaluator config")

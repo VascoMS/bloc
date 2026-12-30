@@ -240,6 +240,45 @@ if task6_selected resource-sampler-cell; then
   unset -f final_topology_key_for_host final_ssh
 fi
 
+if task6_selected fault-services; then
+  fault_root="$fixture/fault-services"
+  mkdir -p "$fault_root"
+  printf '%s\n' '{"nodes":[{"id":0,"public_ip":"192.0.2.10"},{"id":1,"public_ip":"192.0.2.11"},{"id":2,"public_ip":"192.0.2.12"},{"id":3,"public_ip":"192.0.2.13"}]}' >"$fault_root/inventory.json"
+  FINAL_BLOC_IMAGE=bloc FINAL_MEMPOOL_IMAGE=mempool FINAL_BMAX=128
+  FINAL_FAULT=omit-proposal FINAL_FAULTY_OPERATORS=3 fault_ignored=0
+  fault_log="$fault_root/ssh.log"
+  final_topology_key_for_host() { printf 'test-key.pem\n'; }
+  final_ssh() {
+    printf '%s|%s\n' "$2" "$3" >>"$fault_log"
+    [[ "$3" == *'docker inspect'* ]] || return 0
+    if [[ "$2" == 192.0.2.13 && "$fault_ignored" -eq 0 ]]; then
+      printf '%s\n' '--fault=omit-proposal'
+    else
+      printf '%s\n' '--fault='
+    fi
+  }
+  final_start_services "$fault_root" || { echo "fault services did not start" >&2; exit 1; }
+  grep -F '192.0.2.13|' "$fault_log" | grep -Fq "BLOC_FAULT='omit-proposal'" || {
+    echo "faulty operator did not receive its fault" >&2
+    exit 1
+  }
+  [[ "$(grep -c "BLOC_FAULT=''" "$fault_log")" -eq 3 ]] || {
+    echo "honest operators were not started without a fault" >&2
+    exit 1
+  }
+  jq -e '[.nodes[].fault_argument] == ["--fault=","--fault=","--fault=","--fault=omit-proposal"]' "$fault_root/fault-evidence.json" >/dev/null || {
+    echo "fault evidence does not record each running container argument" >&2
+    exit 1
+  }
+  fault_ignored=1
+  if final_start_services "$fault_root" 2>/dev/null; then
+    echo "service startup accepted an operator that ignored its fault" >&2
+    exit 1
+  fi
+  unset -f final_topology_key_for_host final_ssh
+  unset FINAL_FAULT FINAL_FAULTY_OPERATORS fault_ignored
+fi
+
 remote_job_root="$fixture/remote-jobs"
 remote_job_count="$fixture/remote-job-count"
 remote_status_counter="$fixture/remote-status-counter"
@@ -350,6 +389,15 @@ grep -Fq -- '--acs-trace' "$materialize_log" || {
   echo "diagnostic campaign materialization omitted ACS tracing" >&2
   exit 1
 }
+for mapping in same-az:T0-same-az three-region:T2-three-region wide-region:T3-wide-region; do
+  FINAL_TOPOLOGY="${mapping%%:*}"
+  PATH="$materialize_bin:$PATH" final_materialize_public "$materialize_root"
+  grep -Fq -- "--topology ${mapping##*:} " "$materialize_log" || {
+    echo "campaign materialization used the wrong topology for $FINAL_TOPOLOGY" >&2
+    exit 1
+  }
+done
+FINAL_TOPOLOGY=same-az
 FINAL_STREAM_MODE=persistent FINAL_ACS_TRACE_SCHEMA=bloc-acs-trace/v2
 PATH="$materialize_bin:$PATH" final_materialize_public "$materialize_root"
 grep -Fq -- '--stream-mode persistent' "$materialize_log" || {
@@ -523,6 +571,22 @@ extension_batches="$(sed -n "s/.*--batch-size \([0-9][0-9]*\).*/\1/p" "$measurem
   exit 1
 }
 
+FINAL_BLOCKS=1 FINAL_REPETITIONS=10 FINAL_WARMUPS=10 FINAL_BATCHES=128
+: >"$measurement_commands"
+final_execute_measurement "$measurement_slots_root"
+! grep -Fq -- '--min-selected' "$measurement_commands" || { echo "honest measurement relaxed its exact batch size" >&2; exit 1; }
+FINAL_MIN_SELECTED=86 final_execute_measurement "$measurement_slots_root"
+grep -Fq -- '--min-selected 86' "$measurement_commands" || { echo "omitted-list measurement kept the exact batch size" >&2; exit 1; }
+
+FINAL_BLOCKS=4 FINAL_REPETITIONS=40 FINAL_WARMUPS=10 FINAL_BATCHES=32,128
+: >"$measurement_commands"
+final_execute_measurement "$measurement_slots_root"
+pair_batches="$(sed -n "s/.*--batch-size \([0-9][0-9]*\).*/\1/p" "$measurement_commands" | paste -sd, -)"
+[[ "$pair_batches" == 32,128,128,32,32,128,128,32 ]] || {
+  echo "two-batch measurement did not alternate batch order: $pair_batches" >&2
+  exit 1
+}
+
 resource_measurement_log="$measurement_slots_root/resource-events.log"
 : >"$resource_measurement_log"
 FINAL_BLOCKS=1 FINAL_REPETITIONS=3 FINAL_WARMUPS=0 FINAL_SAMPLER=on FINAL_BATCHES=8,32,128
@@ -645,6 +709,10 @@ jq -e '.services["bloc-node"].volumes | any(.target == "/config/cluster.ec2.crs"
 }
 jq -e '(.services["mempool-il"].ports // []) | any(.target == 8080 and .published == "8080" and .host_ip == "127.0.0.1" and .protocol == "tcp")' <<<"$compose_json" >/dev/null || {
   echo "Compose does not expose mempool health on loopback-only port 8080" >&2
+  exit 1
+}
+jq -e '.services["bloc-node"].command[-1] == "--fault="' <<<"$compose_json" >/dev/null || {
+  echo "Compose does not default operators to no injected fault" >&2
   exit 1
 }
 jq -e 'all((.services["mempool-il"].ports // [])[]; .target != 8080 or .host_ip == "127.0.0.1")' <<<"$compose_json" >/dev/null || {
@@ -816,6 +884,18 @@ if task6_selected mandatory-validation; then
     exit 1
   }
 
+  jq -e '.fault_mode == "none" and .faulty_operators == []' "$extension_root/artifacts/manifest.json" >/dev/null || {
+    echo "lifecycle manifest omitted its fault provenance" >&2
+    exit 1
+  }
+  export FINAL_FAULT=corrupt-share FINAL_FAULTY_OPERATORS=7,8,9
+  fault_manifest_root="$(run_case fault-manifest thesis-faults off '' 0 '' persistent-lanes 128 10)"
+  unset FINAL_FAULT FINAL_FAULTY_OPERATORS
+  jq -e '.fault_mode == "corrupt-share" and .faulty_operators == [7,8,9]' "$fault_manifest_root/artifacts/manifest.json" >/dev/null || {
+    echo "fault lifecycle manifest omitted its faulty operators" >&2
+    exit 1
+  }
+
   extension_512_root="$(run_case extension-512-pilot extension-pilot off '' 0 '' persistent-lanes 512 4)"
   jq -e '.max_combine_workers == 2' "$extension_512_root/artifacts/manifest.json" >/dev/null || {
     echo "B512 lifecycle manifest omitted combine workers" >&2
@@ -907,6 +987,18 @@ if [[ "${1:-}" == same-az ]]; then
   grep -Fq 'cpu_credits = "unlimited"' "$tfvars"
   grep -Fq 'arn:aws:ecr:us-east-1:123456789012:repository/bloc-node' "$tfvars"
   grep -Fq 'arn:aws:ecr:us-east-1:123456789012:repository/mempool-il' "$tfvars"
+  c8i_root="$fixture/same-az-c8i-adapter"
+  FINAL_OPERATOR_INSTANCE_TYPE=c8i.2xlarge
+  final_same_az_prepare_files "$c8i_root" 10 || exit 1
+  grep -Fq 'operator_instance_type = "c8i.2xlarge"' "$c8i_root/generated-public/terraform/campaign.auto.tfvars" || {
+    echo "same-AZ adapter ignored the C8i operator type" >&2
+    exit 1
+  }
+  grep -Fq 'dynamic "credit_specification"' "$c8i_root/generated-public/terraform/main.tf" || {
+    echo "same-AZ Terraform sets CPU credits on C8i operators" >&2
+    exit 1
+  }
+  unset FINAL_OPERATOR_INSTANCE_TYPE
   if task6_selected local-key-cleanup; then
     mkdir -p "$(dirname "$FINAL_SAME_AZ_KEY_PATH")"
     printf 'temporary-key\n' >"$FINAL_SAME_AZ_KEY_PATH"
@@ -1014,4 +1106,54 @@ if [[ "${1:-}" == three-region ]]; then
     unset -f terraform aws
   fi
   echo "three-region adapter contract tests passed"
+fi
+
+if [[ "${1:-}" == wide-region ]]; then
+  adapter="$repo_root/deploy/ec2/final-topology-wide-region.sh"
+  [[ -f "$adapter" ]] || { echo "wide-region adapter is missing" >&2; exit 1; }
+  source "$adapter"
+  adapter_root="$fixture/wide-region-adapter"
+  mkdir -p "$adapter_root/bundle"
+  FINAL_REPO_ROOT="$repo_root" FINAL_NODE_COUNT=10 FINAL_EXPERIMENT_ID=adapter-test
+  FINAL_BUNDLE_ROOT="$adapter_root/bundle" FINAL_OPERATOR_INSTANCE_TYPE=c8i.2xlarge
+  FINAL_ADMIN_CIDR=127.0.0.1/32 FINAL_AWS_PROFILE=default
+  FINAL_BLOC_IMAGE="123456789012.dkr.ecr.us-east-1.amazonaws.com/bloc-node@sha256:$(printf 'a%.0s' {1..64})"
+  FINAL_MEMPOOL_IMAGE="123456789012.dkr.ecr.us-east-1.amazonaws.com/mempool-il@sha256:$(printf 'b%.0s' {1..64})"
+  final_three_region_prepare_files "$adapter_root" 10 || exit 1
+  tfvars="$adapter_root/generated-public/terraform/campaign.auto.tfvars"
+  grep -Fq 'primary_region = "us-east-1"' "$tfvars"
+  grep -Fq 'secondary_region = "eu-central-1"' "$tfvars"
+  grep -Fq 'tertiary_region = "ap-northeast-1"' "$tfvars"
+  grep -Fq 'secondary_availability_zone = "eu-central-1a"' "$tfvars"
+  grep -Fq 'tertiary_availability_zone = "ap-northeast-1a"' "$tfvars"
+  inventory="$adapter_root/inventory.json"
+  jq -n '{controller:{instance_type:"t3.small",region:"us-east-1",zone:"us-east-1a"},nodes:[range(0;10)|{id:.,instance_type:"c8i.2xlarge",region:(["us-east-1","eu-central-1","ap-northeast-1"][.%3]),zone:"test-zone"}]}' >"$inventory"
+  final_three_region_validate_inventory "$inventory" 10
+  jq '.nodes[1].region="eu-west-1"' "$inventory" >"$inventory.invalid"
+  if final_three_region_validate_inventory "$inventory.invalid" 10; then
+    echo "wide-region inventory validator accepted eu-west-1" >&2
+    exit 1
+  fi
+  [[ "$(final_topology_key_for_host '{"region":"eu-central-1"}')" == "$FINAL_THREE_REGION_SECONDARY_KEY_PATH" ]]
+  [[ "$(final_topology_key_for_host '{"region":"ap-northeast-1"}')" == "$FINAL_THREE_REGION_TERTIARY_KEY_PATH" ]]
+  region_calls="$adapter_root/aws.log"
+  terraform() { return 0; }
+  aws() { printf '%s\n' "$*" >>"$region_calls"; }
+  final_topology_prepare "$adapter_root" 10
+  final_topology_destroy "$adapter_root"
+  final_topology_verify_absent "$adapter_root" || { echo "wide-region cleanup verification failed" >&2; exit 1; }
+  unset -f terraform aws
+  [[ "$FINAL_CLEANUP_REGIONS" == us-east-1,eu-central-1,ap-northeast-1 ]]
+  jq -e '.regions | keys == ["ap-northeast-1","eu-central-1","us-east-1"]' "$adapter_root/cleanup-topology.json" >/dev/null
+  if grep -Fq 'eu-west-1' "$region_calls"; then
+    echo "wide-region lifecycle touched eu-west-1" >&2
+    exit 1
+  fi
+  for action in create-key-pair delete-key-pair describe-instances; do
+    [[ "$(grep "ec2 $action" "$region_calls" | grep -Eo -- '--region [a-z0-9-]+' | sort -u | wc -l)" -eq 3 ]] || {
+      echo "wide-region $action did not cover three regions" >&2
+      exit 1
+    }
+  done
+  echo "wide-region adapter contract tests passed"
 fi

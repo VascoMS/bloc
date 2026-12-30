@@ -12,6 +12,8 @@ scripts=(
   deploy/ec2/run-final-campaign.sh deploy/ec2/run-same-az-campaign.sh
   deploy/ec2/run-three-region-campaign.sh scripts/lib/final-campaign-contract.sh
   scripts/lib/final-campaign-lifecycle.sh deploy/ec2/final-topology-same-az.sh
+  deploy/ec2/final-topology-three-region.sh deploy/ec2/final-topology-wide-region.sh
+  deploy/ec2/plan-final-thesis-matrix.sh
   scripts/lib/final-remote-job.sh deploy/ec2/run-merge-plan-attribution.sh
   deploy/ec2/sample-container-resources.sh
 )

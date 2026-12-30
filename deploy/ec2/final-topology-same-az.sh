@@ -7,7 +7,7 @@ final_same_az_repository_arn() {
 }
 
 final_same_az_prepare_files() {
-  local artifact_root="$1" node_count="$2" work
+  local artifact_root="$1" node_count="$2" work operator_instance_type="${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}"
   work="$artifact_root/generated-public/terraform"
   mkdir -p "$work"
   cp "$FINAL_REPO_ROOT/deploy/ec2/terraform/"*.tf "$work/"
@@ -24,7 +24,7 @@ final_same_az_prepare_files() {
     printf 'availability_zone = "us-east-1a"\n'
     printf 'name_prefix = "%s"\n' "$FINAL_EXPERIMENT_ID"
     printf 'node_count = %s\n' "$node_count"
-    printf 'operator_instance_type = "t3.small"\ncontroller_instance_type = "t3.small"\n'
+    printf 'operator_instance_type = "%s"\ncontroller_instance_type = "t3.small"\n' "$operator_instance_type"
     printf 'controller_root_volume_size = 16\n'
     printf 'cpu_credits = "unlimited"\n'
     printf 'key_name = "%s"\nadmin_cidrs = ["%s"]\n' "$FINAL_SAME_AZ_KEY_NAME" "$FINAL_ADMIN_CIDR"

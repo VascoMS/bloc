@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 
+# The wide-region adapter overrides these before reusing the lifecycle below.
+FINAL_THREE_REGION_SECONDARY=eu-west-1
+FINAL_THREE_REGION_TERTIARY=eu-central-1
+
 final_three_region_repository_arn() {
   local image="$1" account repository
   account="${image%%.*}"
@@ -19,19 +23,21 @@ final_three_region_prepare_files() {
 
   key_root="$FINAL_BUNDLE_ROOT/.campaign-keys"
   FINAL_THREE_REGION_PRIMARY_KEY_NAME="$FINAL_EXPERIMENT_ID-us-key"
-  FINAL_THREE_REGION_SECONDARY_KEY_NAME="$FINAL_EXPERIMENT_ID-eu-west-key"
-  FINAL_THREE_REGION_TERTIARY_KEY_NAME="$FINAL_EXPERIMENT_ID-eu-central-key"
+  FINAL_THREE_REGION_SECONDARY_KEY_NAME="$FINAL_EXPERIMENT_ID-$FINAL_THREE_REGION_SECONDARY-key"
+  FINAL_THREE_REGION_TERTIARY_KEY_NAME="$FINAL_EXPERIMENT_ID-$FINAL_THREE_REGION_TERTIARY-key"
   FINAL_THREE_REGION_PRIMARY_KEY_PATH="$key_root/$FINAL_EXPERIMENT_ID-us.pem"
-  FINAL_THREE_REGION_SECONDARY_KEY_PATH="$key_root/$FINAL_EXPERIMENT_ID-eu-west.pem"
-  FINAL_THREE_REGION_TERTIARY_KEY_PATH="$key_root/$FINAL_EXPERIMENT_ID-eu-central.pem"
+  FINAL_THREE_REGION_SECONDARY_KEY_PATH="$key_root/$FINAL_EXPERIMENT_ID-$FINAL_THREE_REGION_SECONDARY.pem"
+  FINAL_THREE_REGION_TERTIARY_KEY_PATH="$key_root/$FINAL_EXPERIMENT_ID-$FINAL_THREE_REGION_TERTIARY.pem"
   export FINAL_THREE_REGION_PRIMARY_KEY_NAME FINAL_THREE_REGION_SECONDARY_KEY_NAME FINAL_THREE_REGION_TERTIARY_KEY_NAME
   export FINAL_THREE_REGION_PRIMARY_KEY_PATH FINAL_THREE_REGION_SECONDARY_KEY_PATH FINAL_THREE_REGION_TERTIARY_KEY_PATH
 
   bloc_arn="$(final_three_region_repository_arn "$FINAL_BLOC_IMAGE")"
   mempool_arn="$(final_three_region_repository_arn "$FINAL_MEMPOOL_IMAGE")"
   {
-    printf 'primary_region = "us-east-1"\nsecondary_region = "eu-west-1"\ntertiary_region = "eu-central-1"\n'
-    printf 'primary_availability_zone = "us-east-1a"\nsecondary_availability_zone = "eu-west-1a"\ntertiary_availability_zone = "eu-central-1a"\n'
+    printf 'primary_region = "us-east-1"\nsecondary_region = "%s"\ntertiary_region = "%s"\n' \
+      "$FINAL_THREE_REGION_SECONDARY" "$FINAL_THREE_REGION_TERTIARY"
+    printf 'primary_availability_zone = "us-east-1a"\nsecondary_availability_zone = "%sa"\ntertiary_availability_zone = "%sa"\n' \
+      "$FINAL_THREE_REGION_SECONDARY" "$FINAL_THREE_REGION_TERTIARY"
     printf 'name_prefix = "%s"\nnode_count = %s\n' "$FINAL_EXPERIMENT_ID" "$node_count"
     printf 'operator_instance_type = "%s"\ncontroller_instance_type = "t3.small"\n' "$operator_instance_type"
     printf 'controller_root_volume_size = 16\n'
@@ -46,13 +52,14 @@ final_three_region_prepare_files() {
 
 final_three_region_validate_inventory() {
   local inventory="$1" node_count="$2" operator_instance_type="${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}"
-  jq -e --argjson count "$node_count" --arg operator_instance_type "$operator_instance_type" '
+  jq -e --argjson count "$node_count" --arg operator_instance_type "$operator_instance_type" \
+    --arg secondary "$FINAL_THREE_REGION_SECONDARY" --arg tertiary "$FINAL_THREE_REGION_TERTIARY" '
     .controller.region == "us-east-1" and
     .controller.instance_type == "t3.small" and
     (.controller.zone | type == "string" and length > 0) and
     (.nodes | length) == $count and
     (all(.nodes[]; .instance_type == $operator_instance_type and (.zone | type == "string" and length > 0))) and
-    (all(.nodes[]; .region == (["us-east-1", "eu-west-1", "eu-central-1"][.id % 3])))
+    (all(.nodes[]; .region == (["us-east-1", $secondary, $tertiary][.id % 3])))
   ' "$inventory" >/dev/null
 }
 
@@ -69,8 +76,8 @@ final_topology_prepare() {
   mkdir -p "$key_root"
   chmod 700 "$key_root"
   final_three_region_create_key us-east-1 "$FINAL_THREE_REGION_PRIMARY_KEY_NAME" "$FINAL_THREE_REGION_PRIMARY_KEY_PATH"
-  final_three_region_create_key eu-west-1 "$FINAL_THREE_REGION_SECONDARY_KEY_NAME" "$FINAL_THREE_REGION_SECONDARY_KEY_PATH"
-  final_three_region_create_key eu-central-1 "$FINAL_THREE_REGION_TERTIARY_KEY_NAME" "$FINAL_THREE_REGION_TERTIARY_KEY_PATH"
+  final_three_region_create_key "$FINAL_THREE_REGION_SECONDARY" "$FINAL_THREE_REGION_SECONDARY_KEY_NAME" "$FINAL_THREE_REGION_SECONDARY_KEY_PATH"
+  final_three_region_create_key "$FINAL_THREE_REGION_TERTIARY" "$FINAL_THREE_REGION_TERTIARY_KEY_NAME" "$FINAL_THREE_REGION_TERTIARY_KEY_PATH"
 }
 
 final_topology_apply() {
@@ -91,8 +98,8 @@ final_topology_key_for_host() {
   region="$(jq -er .region <<<"$host_json")"
   case "$region" in
     us-east-1) printf '%s\n' "$FINAL_THREE_REGION_PRIMARY_KEY_PATH" ;;
-    eu-west-1) printf '%s\n' "$FINAL_THREE_REGION_SECONDARY_KEY_PATH" ;;
-    eu-central-1) printf '%s\n' "$FINAL_THREE_REGION_TERTIARY_KEY_PATH" ;;
+    "$FINAL_THREE_REGION_SECONDARY") printf '%s\n' "$FINAL_THREE_REGION_SECONDARY_KEY_PATH" ;;
+    "$FINAL_THREE_REGION_TERTIARY") printf '%s\n' "$FINAL_THREE_REGION_TERTIARY_KEY_PATH" ;;
     *) echo "unsupported host region: $region" >&2; return 1 ;;
   esac
 }
@@ -102,8 +109,8 @@ final_topology_destroy() {
   work="$artifact_root/generated-public/terraform"
   AWS_PROFILE="$FINAL_AWS_PROFILE" terraform -chdir="$work" destroy -input=false -auto-approve || status=1
   aws ec2 delete-key-pair --profile "$FINAL_AWS_PROFILE" --region us-east-1 --key-name "$FINAL_THREE_REGION_PRIMARY_KEY_NAME" || status=1
-  aws ec2 delete-key-pair --profile "$FINAL_AWS_PROFILE" --region eu-west-1 --key-name "$FINAL_THREE_REGION_SECONDARY_KEY_NAME" || status=1
-  aws ec2 delete-key-pair --profile "$FINAL_AWS_PROFILE" --region eu-central-1 --key-name "$FINAL_THREE_REGION_TERTIARY_KEY_NAME" || status=1
+  aws ec2 delete-key-pair --profile "$FINAL_AWS_PROFILE" --region "$FINAL_THREE_REGION_SECONDARY" --key-name "$FINAL_THREE_REGION_SECONDARY_KEY_NAME" || status=1
+  aws ec2 delete-key-pair --profile "$FINAL_AWS_PROFILE" --region "$FINAL_THREE_REGION_TERTIARY" --key-name "$FINAL_THREE_REGION_TERTIARY_KEY_NAME" || status=1
   rm -f "$FINAL_THREE_REGION_PRIMARY_KEY_PATH" "$FINAL_THREE_REGION_SECONDARY_KEY_PATH" "$FINAL_THREE_REGION_TERTIARY_KEY_PATH" || status=1
   return "$status"
 }
@@ -139,8 +146,8 @@ final_topology_verify_absent() {
   local primary secondary tertiary roles profiles state
   work="$artifact_root/generated-public/terraform"
   primary="$(final_three_region_region_cleanup us-east-1 "$FINAL_THREE_REGION_PRIMARY_KEY_NAME")" || ok=false
-  secondary="$(final_three_region_region_cleanup eu-west-1 "$FINAL_THREE_REGION_SECONDARY_KEY_NAME")" || ok=false
-  tertiary="$(final_three_region_region_cleanup eu-central-1 "$FINAL_THREE_REGION_TERTIARY_KEY_NAME")" || ok=false
+  secondary="$(final_three_region_region_cleanup "$FINAL_THREE_REGION_SECONDARY" "$FINAL_THREE_REGION_SECONDARY_KEY_NAME")" || ok=false
+  tertiary="$(final_three_region_region_cleanup "$FINAL_THREE_REGION_TERTIARY" "$FINAL_THREE_REGION_TERTIARY_KEY_NAME")" || ok=false
   roles="$(final_three_region_query_array "Roles[?RoleName=='$FINAL_EXPERIMENT_ID-ec2-ecr-readonly'].RoleName" iam list-roles --profile "$FINAL_AWS_PROFILE")" || ok=false
   profiles="$(final_three_region_query_array "InstanceProfiles[?InstanceProfileName=='$FINAL_EXPERIMENT_ID-ec2-ecr-readonly'].InstanceProfileName" iam list-instance-profiles --profile "$FINAL_AWS_PROFILE")" || ok=false
   state="$(terraform -chdir="$work" state list 2>/dev/null | jq -R -s 'split("\n")|map(select(length>0))')" || ok=false
@@ -150,9 +157,10 @@ final_topology_verify_absent() {
   jq -n --argjson primary "$primary" --argjson secondary "$secondary" --argjson tertiary "$tertiary" \
     --argjson query_succeeded "$ok" --argjson roles "${roles:-[]}" --argjson instance_profiles "${profiles:-[]}" \
     --argjson terraform_state "${state:-[]}" \
-    '{regions:{"us-east-1":$primary,"eu-west-1":$secondary,"eu-central-1":$tertiary},iam:{query_succeeded:$query_succeeded,roles:$roles,instance_profiles:$instance_profiles},terraform_state:$terraform_state}' \
+    --arg secondary_region "$FINAL_THREE_REGION_SECONDARY" --arg tertiary_region "$FINAL_THREE_REGION_TERTIARY" \
+    '{regions:{"us-east-1":$primary,($secondary_region):$secondary,($tertiary_region):$tertiary},iam:{query_succeeded:$query_succeeded,roles:$roles,instance_profiles:$instance_profiles},terraform_state:$terraform_state}' \
     >"$artifact_root/cleanup-topology.json"
-  FINAL_CLEANUP_REGIONS=us-east-1,eu-west-1,eu-central-1
+  FINAL_CLEANUP_REGIONS="us-east-1,$FINAL_THREE_REGION_SECONDARY,$FINAL_THREE_REGION_TERTIARY"
   export FINAL_CLEANUP_REGIONS
   [[ "$ok" == true ]] && final_assert_cleanup_empty "$artifact_root/cleanup-topology.json"
 }

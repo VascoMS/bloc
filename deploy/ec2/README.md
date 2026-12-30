@@ -610,6 +610,34 @@ Standard On-Demand vCPUs, bounds phases to 90 minutes, and applies the runner's
 conservative campaign cost ceiling. Partial or failed T3 observations remain
 diagnostic and never enter accepted headline statistics.
 
+## Final Thesis Runs
+
+`plan-final-thesis-matrix.sh` prints all 39 launches in execution order, with
+their IDs and vCPU use. Run each entry through `run-final-campaign.sh` with its
+`id`, `topology`, `phase`, and `node_count`. Add `--batch-size 512` for the
+batch-512 launches and `--fault MODE` for `thesis-faults`. All launches also need:
+
+```sh
+  --operator-instance-type c8i.2xlarge --stream-mode persistent-lanes \
+  --max-combine-workers 8 --max-decode-workers 8
+```
+
+Generate the six bundles (n4/n7/n10 by BMax 128/512) with
+`gen-campaign-identity --max-combine-workers 8 --max-decode-workers 8
+--max-share-workers 8`. The runner rejects a thesis bundle without the eight
+share workers.
+
+| Region | Applied Standard On-Demand vCPUs (October) | Needed |
+|---|---:|---:|
+| `us-east-1` | 40 | 82 for n10 in one zone; 58 for n7 |
+| `eu-west-1` | 32 | 24 |
+| `eu-central-1` | 32 | 24 |
+| `ap-northeast-1` | not checked | 24 |
+
+`wide-region` reuses the three-region Terraform with Frankfurt and Tokyo as the
+second and third regions. Check `c8i.2xlarge` in the chosen Tokyo zone before the
+first launch. Each launch needs the user's approval under the usual rules.
+
 ## IAM And Naming Constraints
 
 ECR-backed low-level experiment IDs must begin with `bloc-ec2-` because the

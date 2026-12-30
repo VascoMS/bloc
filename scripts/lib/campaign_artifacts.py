@@ -879,6 +879,34 @@ def assert_acs_trace_artifacts(scenario_root: Path, nodes: int, trace_schema: st
                     )
 
 
+FINAL_REGIONS = {
+    "three-region": ["us-east-1", "eu-west-1", "eu-central-1"],
+    "wide-region": ["us-east-1", "eu-central-1", "ap-northeast-1"],
+}
+FINAL_FAULT_MODES = {"omit-proposal", "withhold-share", "corrupt-share"}
+
+
+def _assert_final_faults(phase_root: Path, manifest: dict, phase: str, nodes: int) -> None:
+    """Require the declared fault on exactly the last f operators, and only in fault runs."""
+    mode = manifest.get("fault_mode", "none")
+    declared = manifest.get("faulty_operators", [])
+    expected = list(range(nodes - (nodes - 1) // 3, nodes)) if phase == "thesis-faults" else []
+    if (phase == "thesis-faults") != (mode in FINAL_FAULT_MODES) or (not expected and mode != "none"):
+        raise ValueError(f"{phase_root}: fault mode {mode!r} is invalid for {phase}")
+    if declared != expected:
+        raise ValueError(f"{phase_root}: faulty operators must be {expected}")
+    if not phase.startswith("thesis-"):
+        return
+    evidence_path = phase_root / "fault-evidence.json"
+    if not evidence_path.exists():
+        raise ValueError(f"{evidence_path}: fault evidence is missing")
+    evidence = json.loads(evidence_path.read_text(encoding="utf-8-sig")).get("nodes", [])
+    actual = {node.get("id"): node.get("fault_argument") for node in evidence}
+    wanted = {node: f"--fault={mode if node in expected else ''}" for node in range(nodes)}
+    if len(evidence) != nodes or actual != wanted:
+        raise ValueError(f"{evidence_path}: running operators do not match the declared fault")
+
+
 def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase: str) -> None:
     manifest_path = phase_root / "manifest.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
@@ -932,7 +960,12 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         "extension-pilot": ({4, 7, 10}, None, 5, 30, 3, "off"),
         "extension-full": ({4, 7, 10}, None, 10, 1000, 10, "off"),
         "extension-boundary": ({4, 7, 10}, None, 10, 100, 10, "off"),
+        "thesis-matrix": ({4, 7, 10}, [512] if manifest.get("batches") == [512] else [8, 32, 128], 10, 100, 10, "off"),
+        "thesis-tail": ({4, 7, 10}, [32, 128], 10, 350, 10, "off"),
+        "thesis-regions": ({4, 7, 10}, [32, 128], 10, 100, 10, "off"),
+        "thesis-faults": ({4, 7, 10}, [128], 10, 100, 10, "off"),
     }
+    thesis_phase = expected_phase.startswith("thesis-")
     if trace_schema and expected_phase == "latency":
         schedules["latency"] = ({4, 7}, [8, 32, 128], 5, 30, 3, "off")
     if expected_phase not in schedules:
@@ -942,6 +975,16 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     operator_instance_type = manifest.get("operator_instance_type", "t3.small")
     if operator_instance_type not in {"t3.small", "c8i.xlarge", "c8i.2xlarge"}:
         raise ValueError(f"{manifest_path}: operator instance type is invalid")
+    if thesis_phase:
+        allowed_topologies = {"same-az", "wide-region"} if expected_phase == "thesis-regions" else {"three-region"}
+        if expected_topology not in allowed_topologies:
+            raise ValueError(f"{manifest_path}: {expected_phase} does not support the {expected_topology} topology")
+        if stream_mode != "persistent-lanes" or trace_schema:
+            raise ValueError(f"{manifest_path}: thesis phase requires trace-off persistent-lanes")
+        if operator_instance_type != "c8i.2xlarge" or manifest.get("max_combine_workers") != 8:
+            raise ValueError(f"{manifest_path}: thesis phase requires c8i.2xlarge operators with 8/8 workers")
+    elif expected_topology == "wide-region":
+        raise ValueError(f"{manifest_path}: wide-region topology is restricted to thesis-regions")
     allowed_nodes, required_batches, warmups, repetitions, blocks, sampler = schedules[expected_phase]
     if operator_instance_type.startswith("c8i.") and expected_phase == "latency":
         allowed_nodes = {4, 7, 10}
@@ -959,7 +1002,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         or (nodes != 10 and batches[0] != 512 and not operator_instance_type.startswith("c8i."))
     ):
         raise ValueError(f"{manifest_path}: extension batch schedule is invalid")
-    if operator_instance_type.startswith("c8i.") and (
+    if operator_instance_type.startswith("c8i.") and not thesis_phase and (
         expected_topology != "three-region"
         or expected_phase not in {"latency", "extension-pilot", "extension-full", "extension-boundary"}
         or stream_mode != "persistent-lanes" or trace_schema
@@ -1102,10 +1145,11 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         node_vcpus[int(node["id"])] = deployment_vcpus[node["instance_type"]]
         if expected_topology == "same-az" and (node["region"], node["zone"]) != ("us-east-1", "us-east-1a"):
             raise ValueError(f"{phase_root}: same-AZ placement is invalid")
-    if expected_topology == "three-region":
-        regions = ["us-east-1", "eu-west-1", "eu-central-1"]
+    if expected_topology in FINAL_REGIONS:
+        regions = FINAL_REGIONS[expected_topology]
         if any(node["region"] != regions[int(node["id"]) % 3] for node in placement):
-            raise ValueError(f"{phase_root}: three-region placement is invalid")
+            raise ValueError(f"{phase_root}: {expected_topology} placement is invalid")
+    _assert_final_faults(phase_root, manifest, expected_phase, nodes)
     run_vcpus = min(node_vcpus.values())
 
     def valid_effective_combine_workers(effective, selected_ciphertexts, vcpus, success):
@@ -1118,6 +1162,16 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         minimum = min(expected_combine_workers, math.ceil(2 * math.sqrt(selected_ciphertexts)), vcpus)
         maximum = min(expected_combine_workers, selected_ciphertexts, vcpus)
         return minimum <= effective <= maximum
+
+    if thesis_phase and cluster.get("limits", {}).get("max_share_workers") != 8:
+        raise ValueError(f"{cluster_path}: thesis phase requires 8 share workers")
+
+    def minimum_selected(batch):
+        """Fewest transactions a slot may select when an omitted list leaves its quota unused."""
+        if manifest.get("fault_mode") != "omit-proposal":
+            return batch
+        faults = (nodes - 1) // 3
+        return min((lists - faults) * math.ceil(batch / lists) for lists in range(nodes - faults, nodes + 1))
 
     leaked = [path for path in phase_root.rglob("*") if path.is_file() and (path.name.startswith("operator-") or "secret" in path.name.lower() or "secrets" in path.parts)]
     if leaked:
@@ -1201,7 +1255,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
             effective_decode_workers = csv_effective_decode_workers(row, "effective_decode_workers", f"batch {batch}")
             if success and selected_ciphertexts > 0 and effective_decode_workers != min(expected_decode_workers, selected_ciphertexts, run_vcpus):
                 raise ValueError(f"batch {batch}: successful run effective decode worker count mismatch")
-            if success and selected_ciphertexts != batch:
+            if success and not minimum_selected(batch) <= selected_ciphertexts <= batch:
                 raise ValueError(f"batch {batch}: successful row selected the wrong transaction count")
             if not success and row.get("outcome") not in {"failed", "timed_out"}:
                 raise ValueError(f"batch {batch}: failed row was not retained with a classification")
@@ -1230,6 +1284,47 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         assert_acs_trace_artifacts(path.parent, nodes, trace_schema, stream_mode)
     if expected_phase == "resource":
         assert_final_resource_artifacts(phase_root)
+
+
+def assert_thesis_set(plan_path: Path, results_root: Path) -> dict:
+    """Accept the thesis runs only as one set: every planned launch, one build."""
+    plan = json.loads(plan_path.read_text(encoding="utf-8-sig"))
+    if plan.get("schema_version") != "bloc-thesis-plan-v1" or not plan.get("runs"):
+        raise ValueError(f"{plan_path}: thesis plan is invalid")
+    build = {}
+    bundles = {}
+    failed = []
+    accepted = []
+    for run in plan["runs"]:
+        retry = re.compile(re.escape(run["id"]) + r"(-r[0-9]+)?")
+        complete = []
+        for root in sorted(path for path in results_root.iterdir() if retry.fullmatch(path.name)):
+            manifest_path = root / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig")) if manifest_path.exists() else {}
+            if manifest.get("status") == "complete":
+                complete.append((root, manifest))
+            else:
+                failed.append(root.name)
+        if not complete:
+            raise ValueError(f"{run['id']}: no complete launch")
+        if len(complete) > 1:
+            raise ValueError(f"{run['id']}: more than one complete launch")
+        root, manifest = complete[0]
+        for field in ("phase", "topology", "node_count", "batches", "fault_mode"):
+            if manifest.get(field) != run[field]:
+                raise ValueError(f"{root}: {field} differs from the plan")
+        for field in ("source_sha", "bloc_image", "mempool_image"):
+            if build.setdefault(field, manifest.get(field)) != manifest.get(field):
+                raise ValueError(f"{root}: {field} differs from the other thesis runs")
+        frozen = json.loads((root / "frozen-inputs.json").read_text(encoding="utf-8-sig"))
+        shape = (frozen.get("n"), frozen.get("bmax"))
+        identity = (frozen.get("public_config_id"), frozen.get("encrypted_corpus_id"))
+        if bundles.setdefault(shape, identity) != identity:
+            raise ValueError(f"{root}: bundle differs from the other n={shape[0]} BMax={shape[1]} runs")
+        assert_final_phase(root, run["topology"], run["phase"])
+        accepted.append(root.name)
+    return {"schema_version": "bloc-thesis-set-v1", **build, "runs": len(accepted),
+            "accepted_launches": accepted, "failed_launches": failed}
 
 
 def assert_final_cleanup(path: Path, expected_regions: list[str]) -> None:
@@ -1299,6 +1394,9 @@ def command_main() -> int:
     resources.add_argument("--output", required=True, type=Path)
     resources.add_argument("--expected-node", action="append", default=[])
     resources.add_argument("--expected-configuration", action="append", default=[])
+    thesis_set = sub.add_parser("assert-thesis-set")
+    thesis_set.add_argument("--plan", required=True, type=Path)
+    thesis_set.add_argument("--results-root", required=True, type=Path)
     final_phase = sub.add_parser("assert-final-phase")
     final_phase.add_argument("--phase-root", required=True, type=Path)
     final_phase.add_argument("--expected-topology", required=True)
@@ -1349,6 +1447,8 @@ def command_main() -> int:
         )
     elif args.command == "assert-final-phase":
         assert_final_phase(args.phase_root, args.expected_topology, args.expected_phase)
+    elif args.command == "assert-thesis-set":
+        print(json.dumps(assert_thesis_set(args.plan, args.results_root), indent=2))
     elif args.command == "finalize-final-resources":
         finalize_final_resource_artifacts(args.phase_root)
     elif args.command == "assert-final-cleanup":

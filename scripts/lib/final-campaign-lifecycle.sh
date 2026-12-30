@@ -90,6 +90,7 @@ final_run_campaign_lifecycle() {
     --arg batches "$FINAL_BATCHES" --argjson max_combine_workers "$FINAL_MAX_COMBINE_WORKERS" --argjson max_decode_workers "$FINAL_MAX_DECODE_WORKERS" \
     --arg operator_instance_type "${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}" \
     --arg acs_trace_schema "${FINAL_ACS_TRACE_SCHEMA:-}" --arg stream_mode "${FINAL_STREAM_MODE:-fresh}" \
+    --arg fault_mode "${FINAL_FAULT:-none}" --arg faulty_operators "${FINAL_FAULTY_OPERATORS:-}" \
     --slurpfile bundle "$FINAL_BUNDLE_ROOT/bundle-manifest.json" \
     '{schema_version:"bloc-final-campaign-phase-v1",status:$status,phase:$phase,topology:$topology,node_count:$n,
       source_sha:$source,bloc_image:$bloc,mempool_image:$mempool,bundle_version:$bundle[0].version,
@@ -97,6 +98,7 @@ final_run_campaign_lifecycle() {
       batches:($batches | split(",") | map(tonumber)),seed:$seed,deadline:$deadline,warmups:$warmups,repetitions:$repetitions,blocks:$blocks,
       sampler:$sampler,acs_trace_schema:$acs_trace_schema,stream_mode:$stream_mode,max_combine_workers:$max_combine_workers,max_decode_workers:$max_decode_workers,
       operator_instance_type:$operator_instance_type,
+      fault_mode:$fault_mode,faulty_operators:($faulty_operators | split(",") | map(tonumber)),
       execution_mode:"persistent",echo_mode:"broadcast",selective_echo_enabled:false}' \
     >"$artifact_root/manifest.json"
   if [[ "$status" -eq 0 ]]; then
@@ -232,7 +234,12 @@ final_wait_host_ready() {
 final_materialize_public() {
   local artifact_root="$1" topology
   local -a materialize_args
-  [[ "$FINAL_TOPOLOGY" == same-az ]] && topology=T0-same-az || topology=T2-three-region
+  case "$FINAL_TOPOLOGY" in
+    same-az) topology=T0-same-az ;;
+    three-region) topology=T2-three-region ;;
+    wide-region) topology=T3-wide-region ;;
+    *) echo "unsupported campaign topology: $FINAL_TOPOLOGY" >&2; return 1 ;;
+  esac
   materialize_args=(
     --bundle-root "$FINAL_BUNDLE_ROOT" --inventory "$artifact_root/inventory.json" --topology "$topology"
     --cluster-out "$artifact_root/generated-public/cluster.json"
@@ -301,12 +308,23 @@ final_pull_verify_images() {
   final_pull_one_image "$key" "$host" "$FINAL_BLOC_IMAGE" || return 1
 }
 
+# Records the fault argument of every running operator container, so an
+# accepted fault run proves which operators misbehaved.
 final_start_services() {
-  local artifact_root="$1" node id host key
+  local artifact_root="$1" node id host key fault argument evidence='[]'
   while IFS= read -r node; do
     id="$(jq -r .id <<<"$node")"; host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
-    final_ssh "$key" "$host" "cd /etc/bloc && NODE_ID='$id' BLOC_IMAGE='$FINAL_BLOC_IMAGE' MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE' MEMPOOL_MAX_ITEMS='$FINAL_BMAX' docker compose -f operator-compose.yaml up -d" || return 1
+    fault=""
+    [[ ",${FINAL_FAULTY_OPERATORS:-}," != *",$id,"* ]] || fault="${FINAL_FAULT:?faulty operators require a fault mode}"
+    final_ssh "$key" "$host" "cd /etc/bloc && NODE_ID='$id' BLOC_IMAGE='$FINAL_BLOC_IMAGE' MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE' MEMPOOL_MAX_ITEMS='$FINAL_BMAX' BLOC_FAULT='$fault' docker compose -f operator-compose.yaml up -d" || return 1
+    argument="$(final_ssh "$key" "$host" "docker inspect bloc-bloc-node-1 --format '{{range .Args}}{{println .}}{{end}}' | grep -e '^--fault='")" || return 1
+    [[ "$argument" == "--fault=$fault" ]] || {
+      echo "operator $id runs with '$argument', expected '--fault=$fault'" >&2
+      return 1
+    }
+    evidence="$(jq -c --argjson id "$id" --arg argument "$argument" '. + [{id:$id,fault_argument:$argument}]' <<<"$evidence")" || return 1
   done < <(jq -c '.nodes[]' "$artifact_root/inventory.json")
+  jq '{nodes:.}' <<<"$evidence" >"$artifact_root/fault-evidence.json"
 }
 
 final_health_gate() {
@@ -381,6 +399,8 @@ final_execute_measurement() {
   while [[ "$block" -lt "$FINAL_BLOCKS" ]]; do
     if [[ "$FINAL_BATCHES" == 8,32,128 ]]; then
       case $((block % 3)) in 0) order=8,32,128;; 1) order=32,128,8;; 2) order=128,8,32;; esac
+    elif [[ "$FINAL_BATCHES" == 32,128 && $((block % 2)) -eq 1 ]]; then
+      order=128,32
     else
       order="$FINAL_BATCHES"
     fi
@@ -405,6 +425,7 @@ final_execute_measurement() {
         --deadline "$FINAL_DEADLINE" --timeout "$FINAL_DEADLINE"
         --out-dir "results/$FINAL_EXPERIMENT_ID/block-$((block+1))/batch-$batch"
         --image-tag "$FINAL_BLOC_IMAGE" --git-commit "$FINAL_SOURCE_SHA")
+      [[ -z "${FINAL_MIN_SELECTED:-}" ]] || evaluator_command+=(--min-selected "$FINAL_MIN_SELECTED")
       cell_status=0
       final_run_remote_job "$key" "$host" "$job_id" "${evaluator_command[@]}" || cell_status=1
       if [[ "${FINAL_SAMPLER:-off}" == on ]]; then

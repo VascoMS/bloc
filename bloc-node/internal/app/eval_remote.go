@@ -38,6 +38,7 @@ type remoteEvalOptions struct {
 	ImageTag            string
 	GitCommit           string
 	FinalCampaign       bool
+	MinSelected         int
 }
 
 type remoteEvalConfig struct {
@@ -289,6 +290,7 @@ func parseRemoteEvalOptions(args []string) (remoteEvalOptions, error) {
 	fs.DurationVar(&options.Deadline, "deadline", 12*time.Second, "successful consistent timing deadline")
 	fs.StringVar(&options.ImageTag, "image-tag", "", "deployment image tag to record in manifest")
 	fs.StringVar(&options.GitCommit, "git-commit", "", "git commit to record in manifest")
+	fs.IntVar(&options.MinSelected, "min-selected", 0, "fewest corpus transactions a successful slot may select; 0 requires the full batch")
 	fs.BoolVar(&options.FinalCampaign, "final-campaign", false, "require the immutable encrypted-corpus final-campaign contract")
 	if err := fs.Parse(args); err != nil {
 		return remoteEvalOptions{}, err
@@ -316,6 +318,9 @@ func parseRemoteEvalOptions(args []string) (remoteEvalOptions, error) {
 	}
 	if options.BatchSize < 1 || options.TxSize < 1 {
 		return remoteEvalOptions{}, fmt.Errorf("batch-size and tx-size must be positive")
+	}
+	if options.MinSelected < 0 || options.MinSelected > options.BatchSize {
+		return remoteEvalOptions{}, fmt.Errorf("min-selected must be in [0,batch-size]")
 	}
 	if err := validateTxSource(options.TxSource, options.MempoolURL); err != nil {
 		return remoteEvalOptions{}, err
@@ -464,9 +469,10 @@ func runRemoteSlot(client *http.Client, outDir, runID string, cfg remoteEvalConf
 	run.CriticalNodeID = criticalNodeID(results)
 	run.Consistent = resultsConsistent(results)
 	run.Success = err == nil && run.Consistent
-	if err == nil && options.TxSource == "mock-encrypted-corpus" && run.ReceivedTxCount != scenario.BatchSize {
-		err = fmt.Errorf("received %d selected ciphertexts, expected exact corpus prefix %d", run.ReceivedTxCount, scenario.BatchSize)
-		run.Success = false
+	if err == nil && options.TxSource == "mock-encrypted-corpus" {
+		if err = checkReceivedCount(run.ReceivedTxCount, scenario.BatchSize, options.MinSelected); err != nil {
+			run.Success = false
+		}
 	}
 	writeRemoteRunArtifacts(outDir, run, cfg.Nodes)
 	if err != nil {
@@ -474,6 +480,18 @@ func runRemoteSlot(client *http.Client, outDir, runID string, cfg remoteEvalConf
 		return run, err
 	}
 	return run, nil
+}
+
+// checkReceivedCount requires the complete corpus prefix. A positive minimum
+// relaxes this for runs where an omitted list leaves its batch quota unused.
+func checkReceivedCount(received, batchSize, minimum int) error {
+	if minimum == 0 {
+		minimum = batchSize
+	}
+	if received < minimum || received > batchSize {
+		return fmt.Errorf("received %d selected ciphertexts, expected %d to %d of the corpus prefix", received, minimum, batchSize)
+	}
+	return nil
 }
 
 func receivedTxCount(results []Result) int {

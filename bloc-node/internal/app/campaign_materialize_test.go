@@ -265,12 +265,60 @@ func TestMaterializeCampaignConfigRejectsInvalidPlacement(t *testing.T) {
 	}
 }
 
+func TestCampaignInventoryPlacementAcceptsThesisLayouts(t *testing.T) {
+	bundle := campaignBundle{Manifest: campaignBundleManifest{MaxCombineWorkers: 8, MaxDecodeWorkers: 8}}
+	bundle.Identity.BMax = 128
+	bundle.Identity.Limits.MaxCombineWorkers, bundle.Identity.Limits.MaxDecodeWorkers = 8, 8
+	place := func(topology, layout string, mutate func(*ec2Inventory)) error {
+		inventory := campaignTestInventory(layout)
+		for i := range inventory.Nodes {
+			inventory.Nodes[i].InstanceType = "c8i.2xlarge"
+		}
+		if mutate != nil {
+			mutate(&inventory)
+		}
+		return validateCampaignInventoryPlacement(topology, inventory.Controller, inventory.Nodes, bundle)
+	}
+	if err := place("T0-same-az", "same-az", nil); err != nil {
+		t.Fatalf("one-region C8i placement: %v", err)
+	}
+	if err := place("T3-wide-region", "wide-region", nil); err != nil {
+		t.Fatalf("wide-region placement: %v", err)
+	}
+	if err := place("T3-wide-region", "three-region", nil); err == nil || !strings.Contains(err.Error(), "modulo-three") {
+		t.Fatalf("wide-region accepted European placement: %v", err)
+	}
+	if err := place("T3-wide-region", "wide-region", func(value *ec2Inventory) { value.Controller.Region = "eu-central-1" }); err == nil {
+		t.Fatal("wide-region accepted a controller outside us-east-1")
+	}
+}
+
+func TestCheckReceivedCount(t *testing.T) {
+	for _, test := range []struct {
+		received, batch, minimum int
+		ok                       bool
+	}{
+		{128, 128, 0, true}, {127, 128, 0, false}, {-1, 128, 0, false},
+		{96, 128, 86, true}, {86, 128, 86, true}, {85, 128, 86, false}, {129, 128, 86, false}, {-1, 128, 86, false},
+	} {
+		if err := checkReceivedCount(test.received, test.batch, test.minimum); (err == nil) != test.ok {
+			t.Errorf("checkReceivedCount(%d, %d, %d) = %v, want ok=%t", test.received, test.batch, test.minimum, err, test.ok)
+		}
+	}
+	if _, err := parseRemoteEvalOptions([]string{"--batch-size", "128", "--min-selected", "129"}); err == nil {
+		t.Error("eval-remote accepted a minimum above the batch size")
+	}
+}
+
 func campaignTestInventory(topology string) ec2Inventory {
 	regions := []string{"us-east-1", "eu-west-1", "eu-central-1"}
+	if topology == "wide-region" {
+		regions = []string{"us-east-1", "eu-central-1", "ap-northeast-1"}
+	}
 	nodes := make([]ec2InventoryHost, 4)
 	for i := range nodes {
 		region, zone, octet := "us-east-1", "us-east-1a", 10+i
-		if topology == "three-region" {
+		if topology != "same-az" {
 			region = regions[i%3]
 			zone = region + "a"
 			octet = 20 + i

@@ -2,8 +2,9 @@
 
 final_campaign_usage() {
   cat <<'EOF'
-Usage: run-final-campaign.sh --topology same-az|three-region
+Usage: run-final-campaign.sh --topology same-az|three-region|wide-region
   --phase readiness-pilot|latency|resource|extension-pilot|extension-full|extension-boundary
+          |thesis-matrix|thesis-tail|thesis-regions|thesis-faults
   --bundle-root DIR --node-count 4|7|10 --source-sha SHA
   --bloc-image ECR@DIGEST --mempool-image ECR@DIGEST
   --experiment-id ID --admin-cidr CIDR --aws-profile PROFILE
@@ -11,6 +12,7 @@ Usage: run-final-campaign.sh --topology same-az|three-region
   [--max-combine-workers 1..64]
   [--max-decode-workers 1..64]
   [--operator-instance-type t3.small|c8i.xlarge|c8i.2xlarge]
+  [--fault omit-proposal|withhold-share|corrupt-share]
   [--stream-mode fresh|persistent|persistent-lanes]
   [--acs-trace-schema bloc-acs-trace/v1|bloc-acs-trace/v2|bloc-acs-trace/v3]
   [--validate-only | --execute-live]
@@ -33,6 +35,7 @@ final_parse_campaign_args() {
   FINAL_ACS_TRACE_SCHEMA="" FINAL_STREAM_MODE=fresh FINAL_BATCH_SIZE=""
   FINAL_BMAX="" FINAL_MAX_COMBINE_WORKERS=1 FINAL_MAX_DECODE_WORKERS=1
   FINAL_OPERATOR_INSTANCE_TYPE=t3.small
+  FINAL_FAULT="" FINAL_FAULTY_OPERATORS="" FINAL_MIN_SELECTED=""
   FINAL_VALIDATE_ONLY=0 FINAL_EXECUTE_LIVE=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -50,6 +53,7 @@ final_parse_campaign_args() {
       --max-combine-workers) final_take_value "$1" "${2-}" || return; FINAL_MAX_COMBINE_WORKERS="$2"; shift 2 ;;
       --max-decode-workers) final_take_value "$1" "${2-}" || return; FINAL_MAX_DECODE_WORKERS="$2"; shift 2 ;;
       --operator-instance-type) final_take_value "$1" "${2-}" || return; FINAL_OPERATOR_INSTANCE_TYPE="$2"; shift 2 ;;
+      --fault) final_take_value "$1" "${2-}" || return; FINAL_FAULT="$2"; shift 2 ;;
       --stream-mode) final_take_value "$1" "${2-}" || return; FINAL_STREAM_MODE="$2"; shift 2 ;;
       --acs-trace-schema) final_take_value "$1" "${2-}" || return; FINAL_ACS_TRACE_SCHEMA="$2"; shift 2 ;;
       --validate-only) FINAL_VALIDATE_ONLY=1; shift ;;
@@ -64,10 +68,62 @@ final_validate_ecr_image() {
   [[ "$1" =~ ^[0-9]{12}\.dkr\.ecr\.us-east-1\.amazonaws\.com/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$ ]]
 }
 
+# Fixes the schedule of one thesis launch. All launches use the accepted
+# C8i.2xlarge 8/8 candidate, so the cells differ only in the studied variable.
+final_validate_thesis_phase() {
+  local faulty first lists faults selected
+  [[ "$FINAL_OPERATOR_INSTANCE_TYPE" == c8i.2xlarge && "$FINAL_MAX_COMBINE_WORKERS" == 8 && "$FINAL_MAX_DECODE_WORKERS" == 8 ]] ||
+    final_die "thesis phases require c8i.2xlarge operators with 8/8 workers" || return
+  [[ "$FINAL_STREAM_MODE" == persistent-lanes && -z "$FINAL_ACS_TRACE_SCHEMA" ]] ||
+    final_die "thesis phases require trace-off persistent-lanes" || return
+  FINAL_WARMUPS=10 FINAL_REPETITIONS=100 FINAL_BLOCKS=10 FINAL_SAMPLER=off
+  if [[ "$FINAL_PHASE" == thesis-regions ]]; then
+    [[ "$FINAL_TOPOLOGY" == same-az || "$FINAL_TOPOLOGY" == wide-region ]] ||
+      final_die "thesis-regions requires same-az or wide-region" || return
+  else
+    [[ "$FINAL_TOPOLOGY" == three-region ]] || final_die "$FINAL_PHASE requires three-region" || return
+  fi
+  if [[ "$FINAL_PHASE" == thesis-matrix ]]; then
+    [[ -z "$FINAL_BATCH_SIZE" || "$FINAL_BATCH_SIZE" == 512 ]] ||
+      final_die "thesis-matrix accepts only batch size 512; smaller batches share one launch" || return
+    FINAL_BATCHES="${FINAL_BATCH_SIZE:-8,32,128}"
+    return 0
+  fi
+  [[ -z "$FINAL_BATCH_SIZE" ]] || final_die "$FINAL_PHASE has fixed batch sizes" || return
+  FINAL_BATCHES=32,128
+  if [[ "$FINAL_PHASE" == thesis-tail ]]; then
+    FINAL_REPETITIONS=350
+  elif [[ "$FINAL_PHASE" == thesis-faults ]]; then
+    case "$FINAL_FAULT" in
+      omit-proposal|withhold-share|corrupt-share) ;;
+      *) final_die "thesis-faults requires --fault omit-proposal, withhold-share, or corrupt-share"; return ;;
+    esac
+    FINAL_BATCHES=128
+    first=$((FINAL_NODE_COUNT - (FINAL_NODE_COUNT - 1) / 3)) faulty=""
+    while [[ "$first" -lt "$FINAL_NODE_COUNT" ]]; do
+      faulty="${faulty:+$faulty,}$first"
+      first=$((first + 1))
+    done
+    FINAL_FAULTY_OPERATORS="$faulty"
+    if [[ "$FINAL_FAULT" == omit-proposal ]]; then
+      # An accepted empty list leaves its share of the batch unused, so take the
+      # smallest batch over every number of lists that agreement may accept.
+      faults=$(((FINAL_NODE_COUNT - 1) / 3)) lists=$((FINAL_NODE_COUNT - (FINAL_NODE_COUNT - 1) / 3))
+      while [[ "$lists" -le "$FINAL_NODE_COUNT" ]]; do
+        selected=$(((lists - faults) * ((FINAL_BATCHES + lists - 1) / lists)))
+        [[ -n "$FINAL_MIN_SELECTED" && "$FINAL_MIN_SELECTED" -le "$selected" ]] || FINAL_MIN_SELECTED="$selected"
+        lists=$((lists + 1))
+      done
+    fi
+  fi
+}
+
 final_validate_campaign_contract() {
   local repo_root="$1" manifest="$FINAL_BUNDLE_ROOT/bundle-manifest.json" identity="$FINAL_BUNDLE_ROOT/cluster-identity.json"
   local expected_bmax=128 expected_threshold="" expected_workers=1
-  [[ "$FINAL_TOPOLOGY" == same-az || "$FINAL_TOPOLOGY" == three-region ]] || final_die "topology must be same-az or three-region" || return
+  [[ "$FINAL_TOPOLOGY" == same-az || "$FINAL_TOPOLOGY" == three-region || "$FINAL_TOPOLOGY" == wide-region ]] || final_die "topology must be same-az, three-region, or wide-region" || return
+  [[ "$FINAL_TOPOLOGY" != wide-region || "$FINAL_PHASE" == thesis-* ]] || final_die "wide-region is restricted to thesis-regions" || return
+  [[ -z "$FINAL_FAULT" || "$FINAL_PHASE" == thesis-faults ]] || final_die "fault injection is restricted to thesis-faults" || return
   [[ "$FINAL_NODE_COUNT" == 4 || "$FINAL_NODE_COUNT" == 7 || "$FINAL_NODE_COUNT" == 10 ]] || final_die "node count must be 4, 7, or 10" || return
   [[ "$FINAL_SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || final_die "source SHA must be 40 lowercase hexadecimal characters" || return
   final_validate_ecr_image "$FINAL_BLOC_IMAGE" || final_die "bloc image must use a private ECR digest" || return
@@ -126,6 +182,10 @@ final_validate_campaign_contract() {
         FINAL_WARMUPS=10 FINAL_REPETITIONS=100 FINAL_BLOCKS=10
       fi
       ;;
+    thesis-matrix|thesis-tail|thesis-regions|thesis-faults)
+      final_validate_thesis_phase || return
+      if [[ "$FINAL_BATCHES" == 512 ]]; then expected_bmax=512; fi
+      ;;
     *) final_die "unsupported campaign phase"; return ;;
   esac
   case "$FINAL_NODE_COUNT" in
@@ -136,6 +196,7 @@ final_validate_campaign_contract() {
   case "$FINAL_OPERATOR_INSTANCE_TYPE" in
     t3.small) ;;
     c8i.xlarge|c8i.2xlarge)
+      [[ "$FINAL_PHASE" == thesis-* ]] ||
       [[ "$FINAL_TOPOLOGY" == three-region &&
          ( "$FINAL_PHASE" == latency || "$FINAL_PHASE" == extension-pilot || "$FINAL_PHASE" == extension-full || "$FINAL_PHASE" == extension-boundary ) &&
          "$FINAL_STREAM_MODE" == persistent-lanes && -z "$FINAL_ACS_TRACE_SCHEMA" &&
@@ -173,6 +234,9 @@ final_validate_campaign_contract() {
         (.max_decode_workers | type == "number" and floor == . and . == $decode_workers)
       else $decode_workers == 1 end))
   ' "$identity" >/dev/null || final_die "bundle identity workers do not match manifest" || return
+  if [[ "$FINAL_PHASE" == thesis-* ]]; then
+    jq -e '.limits.max_share_workers == 8' "$identity" >/dev/null || final_die "thesis bundles require 8 share workers" || return
+  fi
   FINAL_BMAX="$expected_bmax"
   FINAL_MAX_COMBINE_WORKERS="$expected_workers"
   if [[ -n "$FINAL_ACS_TRACE_SCHEMA" ]]; then
@@ -194,4 +258,7 @@ final_print_campaign_contract() {
   printf 'max_combine_workers=%s\n' "$FINAL_MAX_COMBINE_WORKERS"
   printf 'max_decode_workers=%s\n' "$FINAL_MAX_DECODE_WORKERS"
   printf 'operator_instance_type=%s\n' "$FINAL_OPERATOR_INSTANCE_TYPE"
+  printf 'fault=%s\n' "${FINAL_FAULT:-none}"
+  printf 'faulty_operators=%s\n' "${FINAL_FAULTY_OPERATORS:-none}"
+  printf 'min_selected=%s\n' "${FINAL_MIN_SELECTED:-exact}"
 }

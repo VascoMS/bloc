@@ -1364,6 +1364,24 @@ This repeats every phase check and rejects missing runs, mixed sources, mixed
 images, and mixed bundles. Results from before the frozen source stay outside
 the set.
 
+#### Slots 12 seconds apart
+
+In the set above, slots follow each other within about a second, except the
+first slot of each block, which follows a pause of a few seconds. Over several
+regions that first slot is slower (decision 0048). The `thesis-interval` phase
+therefore measures slots that start 12 seconds apart, as on Ethereum:
+
+```sh
+bash deploy/ec2/plan-final-thesis-matrix.sh --slot-interval > interval-plan.json
+```
+
+It has one launch for batches 8, 32, and 128 and one for batch 512 at each n,
+with 100 attempts per cell. It uses a later source and its own bundles, so
+accept it as its own set with `assert-thesis-set` and never pool it with the
+back-to-back set. In the back-to-back set, report slots after a pause
+separately, because the block length (10 or 35 attempts) decides how much they
+weigh in a pooled p95.
+
 ### Shared Final-Campaign Contract
 
 The replacement campaign is frozen at clean source

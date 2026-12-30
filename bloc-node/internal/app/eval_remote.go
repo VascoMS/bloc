@@ -39,6 +39,32 @@ type remoteEvalOptions struct {
 	GitCommit           string
 	FinalCampaign       bool
 	MinSelected         int
+	SlotInterval        time.Duration
+}
+
+// slotPacer spaces slot starts, so that connections are as idle before a
+// measured slot as they are between real slots. A zero interval runs slots back
+// to back.
+type slotPacer struct {
+	interval time.Duration
+	last     time.Time
+	now      func() time.Time
+	sleep    func(time.Duration)
+}
+
+// newSlotPacer counts the first interval from the moment it is created.
+func newSlotPacer(interval time.Duration, now func() time.Time, sleep func(time.Duration)) *slotPacer {
+	return &slotPacer{interval: interval, last: now(), now: now, sleep: sleep}
+}
+
+func (p *slotPacer) wait() {
+	if p.interval == 0 {
+		return
+	}
+	if remaining := p.last.Add(p.interval).Sub(p.now()); remaining > 0 {
+		p.sleep(remaining)
+	}
+	p.last = p.now()
 }
 
 type remoteEvalConfig struct {
@@ -158,6 +184,9 @@ func evalRemote(args []string) error {
 		ImageTag:            options.ImageTag,
 		GitCommit:           options.GitCommit,
 	}
+	if options.SlotInterval > 0 {
+		manifest.SlotInterval = options.SlotInterval.String()
+	}
 	if options.TxSource == "mock-encrypted-corpus" {
 		identity := corpusIdentityForCount(cfg.Corpus, options.BatchSize)
 		manifest.CorpusByScenario = map[string]runCorpusIdentity{scenario.ID: identity}
@@ -174,6 +203,7 @@ func evalRemote(args []string) error {
 	var runs []EvalRun
 	orderIndex := 0
 	slotID := options.FirstSlot
+	pacer := newSlotPacer(options.SlotInterval, time.Now, time.Sleep)
 	for _, phase := range []struct {
 		name  string
 		count int
@@ -186,6 +216,7 @@ func evalRemote(args []string) error {
 				return err
 			}
 			prepare := true
+			pacer.wait()
 			run, runErr := runRemoteSlot(client, options.OutDir, runID, cfg, scenario, phase.name, iteration, orderIndex, slotID, corpus, options, prepare)
 			run.ScheduleSeed = options.Seed
 			run.PlannedScenarioRuns = options.PlannedScenarioRuns
@@ -291,6 +322,7 @@ func parseRemoteEvalOptions(args []string) (remoteEvalOptions, error) {
 	fs.StringVar(&options.ImageTag, "image-tag", "", "deployment image tag to record in manifest")
 	fs.StringVar(&options.GitCommit, "git-commit", "", "git commit to record in manifest")
 	fs.IntVar(&options.MinSelected, "min-selected", 0, "fewest corpus transactions a successful slot may select; 0 requires the full batch")
+	fs.DurationVar(&options.SlotInterval, "slot-interval", 0, "time between slot starts; 0 runs slots back to back")
 	fs.BoolVar(&options.FinalCampaign, "final-campaign", false, "require the immutable encrypted-corpus final-campaign contract")
 	if err := fs.Parse(args); err != nil {
 		return remoteEvalOptions{}, err
@@ -315,6 +347,9 @@ func parseRemoteEvalOptions(args []string) (remoteEvalOptions, error) {
 	}
 	if options.Deadline <= 0 {
 		return remoteEvalOptions{}, fmt.Errorf("deadline must be positive")
+	}
+	if options.SlotInterval < 0 {
+		return remoteEvalOptions{}, fmt.Errorf("slot-interval must be non-negative")
 	}
 	if options.BatchSize < 1 || options.TxSize < 1 {
 		return remoteEvalOptions{}, fmt.Errorf("batch-size and tx-size must be positive")

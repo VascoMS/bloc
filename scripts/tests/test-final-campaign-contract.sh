@@ -238,10 +238,18 @@ for nodes in 4 7 10; do
   expect_success "$runner" --topology three-region --phase thesis-matrix --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
   grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=8,32,128 seed=20260621 deadline=12s' "$fixture/stdout"
   grep -Fxq 'fault=none' "$fixture/stdout"
+  grep -Fxq 'slot_interval=none' "$fixture/stdout"
   expect_success "$runner" --topology three-region --phase thesis-matrix --batch-size 512 --bundle-root "$fixture/thesis-n$nodes-b512" "${thesis_cell[@]}"
   grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=512 seed=20260621 deadline=12s' "$fixture/stdout"
   expect_success "$runner" --topology three-region --phase thesis-tail --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
   grep -Fq 'warmups=10 repetitions=350 blocks=10 sampler=off batches=32,128 seed=20260621 deadline=12s' "$fixture/stdout"
+  for batches in 8,32,128 512; do
+    interval_batch=() bmax=128
+    [[ "$batches" != 512 ]] || { interval_batch=(--batch-size 512); bmax=512; }
+    expect_success "$runner" --topology three-region --phase thesis-interval ${interval_batch[@]+"${interval_batch[@]}"} --bundle-root "$fixture/thesis-n$nodes-b$bmax" "${thesis_cell[@]}"
+    grep -Fq "warmups=1 repetitions=100 blocks=10 sampler=off batches=$batches seed=20260621 deadline=12s" "$fixture/stdout"
+    grep -Fxq 'slot_interval=12s' "$fixture/stdout"
+  done
   for topology in same-az wide-region; do
     expect_success "$runner" --topology "$topology" --phase thesis-regions --bundle-root "$fixture/thesis-n$nodes-b128" "${thesis_cell[@]}"
     grep -Fq 'warmups=10 repetitions=100 blocks=10 sampler=off batches=32,128 seed=20260621 deadline=12s' "$fixture/stdout"
@@ -262,6 +270,8 @@ expect_failure "$runner" --topology same-az --phase thesis-matrix "${thesis_n4[@
 grep -Fq 'thesis-matrix requires three-region' "$fixture/stderr"
 expect_failure "$runner" --topology three-region --phase thesis-matrix --batch-size 32 "${thesis_n4[@]}"
 grep -Fq 'thesis-matrix accepts only batch size 512' "$fixture/stderr"
+expect_failure "$runner" --topology three-region --phase thesis-interval --batch-size 32 "${thesis_n4[@]}"
+expect_failure "$runner" --topology same-az --phase thesis-interval "${thesis_n4[@]}"
 expect_failure "$runner" --topology wide-region --phase thesis-tail "${thesis_n4[@]}"
 expect_failure "$runner" --topology three-region --phase thesis-regions "${thesis_n4[@]}"
 grep -Fq 'thesis-regions requires same-az or wide-region' "$fixture/stderr"
@@ -300,13 +310,22 @@ jq -e '
   .configuration.max_share_workers == 8 and
   .required_vcpus == {"us-east-1":82,"eu-west-1":24,"eu-central-1":24,"ap-northeast-1":24}
 ' "$thesis_plan" >/dev/null
+interval_plan="$fixture/interval-plan.json"
+"$repo_root/deploy/ec2/plan-final-thesis-matrix.sh" --slot-interval >"$interval_plan"
+jq -e '
+  .schema_version == "bloc-thesis-plan-v1" and .configuration.slot_interval == "12s" and
+  (.runs | length) == 6 and ([.runs[].id] | unique | length) == 6 and
+  all(.runs[]; .phase == "thesis-interval" and .topology == "three-region" and .warmups == 1 and .repetitions == 100 and (.id | length) <= 44) and
+  ([.runs[] | {n:.node_count,b:.batches[]}] | unique | length) == 12
+' "$interval_plan" >/dev/null
+expect_failure "$repo_root/deploy/ec2/plan-final-thesis-matrix.sh" --unknown
 # Every planned launch must satisfy the live runner contract.
 while IFS=$'\t' read -r id topology phase nodes bmax batch fault; do
   planned=(--topology "$topology" --phase "$phase" --bundle-root "$fixture/thesis-n$nodes-b$bmax" --node-count "$nodes")
   [[ "$batch" == - ]] || planned+=(--batch-size "$batch")
   [[ "$fault" == none ]] || planned+=(--fault "$fault")
   expect_success "$runner" "${planned[@]}" "${common_args[@]/contract-test/$id}" "${thesis_args[@]}"
-done < <(jq -r '.runs[] | [.id,.topology,.phase,.node_count,.bmax,(if .batches == [512] then 512 else "-" end),.fault_mode] | @tsv' "$thesis_plan")
+done < <(jq -r '.runs[] | [.id,.topology,.phase,.node_count,.bmax,(if .batches == [512] then 512 else "-" end),.fault_mode] | @tsv' "$thesis_plan" "$interval_plan")
 
 expect_success "$same_wrapper" --phase latency --bundle-root "$fixture/n4" --node-count 4 "${common_args[@]}" --validate-only
 grep -Fq 'topology=same-az' "$fixture/stdout"

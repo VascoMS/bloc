@@ -1064,6 +1064,43 @@ func TestPollResultsDoesNotDownloadCompletedResultAgain(t *testing.T) {
 	}
 }
 
+func TestSlotPacerSpacesSlotStartsByTheInterval(t *testing.T) {
+	now := time.Unix(1000, 0)
+	var slept []time.Duration
+	clock := func() time.Time { return now }
+	sleep := func(d time.Duration) { slept = append(slept, d); now = now.Add(d) }
+
+	pacer := newSlotPacer(12*time.Second, clock, sleep)
+	for _, slotWork := range []time.Duration{2 * time.Second, 0, 15 * time.Second, time.Second} {
+		pacer.wait()
+		now = now.Add(slotWork)
+	}
+	pacer.wait()
+	// An overrunning slot delays the next start but never shortens a later gap.
+	want := []time.Duration{12 * time.Second, 10 * time.Second, 12 * time.Second, 11 * time.Second}
+	if !reflect.DeepEqual(slept, want) {
+		t.Fatalf("sleeps = %v, want %v", slept, want)
+	}
+
+	slept = nil
+	backToBack := newSlotPacer(0, clock, sleep)
+	backToBack.wait()
+	backToBack.wait()
+	if len(slept) != 0 {
+		t.Fatalf("back-to-back slots slept %v", slept)
+	}
+}
+
+func TestRemoteEvalSlotIntervalOption(t *testing.T) {
+	options, err := parseRemoteEvalOptions([]string{"--slot-interval", "12s"})
+	if err != nil || options.SlotInterval != 12*time.Second {
+		t.Fatalf("slot interval = %v, err = %v", options.SlotInterval, err)
+	}
+	if _, err := parseRemoteEvalOptions([]string{"--slot-interval", "-1s"}); err == nil {
+		t.Fatal("negative slot interval was accepted")
+	}
+}
+
 func TestTerminalFailureRemainsVisibleAndExcludedFromLatencySummary(t *testing.T) {
 	scenario := evalScenario{ID: "n4-b128-libp2p", Nodes: 4, BatchSize: 128, Network: "libp2p"}
 	run := EvalRun{

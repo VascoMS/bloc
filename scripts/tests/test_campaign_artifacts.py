@@ -890,6 +890,31 @@ class FinalCampaignArtifactTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "c8i.2xlarge"):
             artifacts.assert_final_phase(root, "three-region", "thesis-matrix")
 
+    def test_interval_phase_requires_the_slot_interval_in_every_manifest(self):
+        for batches in ((8, 32, 128), (512,)):
+            for phase_interval, job_interval, accepted in (("12s", "12s", True), ("", "12s", False),
+                                                           ("12s", None, False), ("12s", "6s", False)):
+                with self.subTest(batches=batches, phase=phase_interval, job=job_interval):
+                    root = self.make_thesis_phase("thesis-interval", 7, batches)
+                    self._change_json(root / "manifest.json", "warmups", 1)
+                    self._change_json(root / "manifest.json", "slot_interval", phase_interval)
+                    if job_interval:
+                        self._change_json(root / "scenarios/controller/results/manifest.json", "slot_interval", job_interval)
+                    try:
+                        if accepted:
+                            artifacts.assert_final_phase(root, "three-region", "thesis-interval")
+                        else:
+                            with self.assertRaisesRegex(ValueError, "slot interval"):
+                                artifacts.assert_final_phase(root, "three-region", "thesis-interval")
+                    finally:
+                        shutil.rmtree(root)
+
+    def test_back_to_back_phase_rejects_a_slot_interval(self):
+        root = self.make_thesis_phase("thesis-matrix")
+        self._change_json(root / "scenarios/controller/results/manifest.json", "slot_interval", "12s")
+        with self.assertRaisesRegex(ValueError, "slot interval"):
+            artifacts.assert_final_phase(root, "three-region", "thesis-matrix")
+
     def test_wide_region_rejects_three_region_placement(self):
         root = self.make_thesis_phase("thesis-regions", 4, (32, 128), "wide-region")
         inventory = json.loads((root / "inventory.json").read_text(encoding="utf-8"))

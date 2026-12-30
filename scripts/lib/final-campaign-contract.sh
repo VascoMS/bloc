@@ -5,6 +5,7 @@ final_campaign_usage() {
 Usage: run-final-campaign.sh --topology same-az|three-region|wide-region
   --phase readiness-pilot|latency|resource|extension-pilot|extension-full|extension-boundary
           |thesis-matrix|thesis-tail|thesis-regions|thesis-faults
+          |thesis-interval
   --bundle-root DIR --node-count 4|7|10 --source-sha SHA
   --bloc-image ECR@DIGEST --mempool-image ECR@DIGEST
   --experiment-id ID --admin-cidr CIDR --aws-profile PROFILE
@@ -35,7 +36,7 @@ final_parse_campaign_args() {
   FINAL_ACS_TRACE_SCHEMA="" FINAL_STREAM_MODE=fresh FINAL_BATCH_SIZE=""
   FINAL_BMAX="" FINAL_MAX_COMBINE_WORKERS=1 FINAL_MAX_DECODE_WORKERS=1
   FINAL_OPERATOR_INSTANCE_TYPE=t3.small
-  FINAL_FAULT="" FINAL_FAULTY_OPERATORS="" FINAL_MIN_SELECTED=""
+  FINAL_FAULT="" FINAL_FAULTY_OPERATORS="" FINAL_MIN_SELECTED="" FINAL_SLOT_INTERVAL=""
   FINAL_VALIDATE_ONLY=0 FINAL_EXECUTE_LIVE=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -83,9 +84,13 @@ final_validate_thesis_phase() {
   else
     [[ "$FINAL_TOPOLOGY" == three-region ]] || final_die "$FINAL_PHASE requires three-region" || return
   fi
-  if [[ "$FINAL_PHASE" == thesis-matrix ]]; then
+  if [[ "$FINAL_PHASE" == thesis-interval ]]; then
+    # Slots start 12 s apart, as on Ethereum, instead of back to back.
+    FINAL_WARMUPS=1 FINAL_SLOT_INTERVAL=12s
+  fi
+  if [[ "$FINAL_PHASE" == thesis-matrix || "$FINAL_PHASE" == thesis-interval ]]; then
     [[ -z "$FINAL_BATCH_SIZE" || "$FINAL_BATCH_SIZE" == 512 ]] ||
-      final_die "thesis-matrix accepts only batch size 512; smaller batches share one launch" || return
+      final_die "$FINAL_PHASE accepts only batch size 512; smaller batches share one launch" || return
     FINAL_BATCHES="${FINAL_BATCH_SIZE:-8,32,128}"
     return 0
   fi
@@ -182,7 +187,7 @@ final_validate_campaign_contract() {
         FINAL_WARMUPS=10 FINAL_REPETITIONS=100 FINAL_BLOCKS=10
       fi
       ;;
-    thesis-matrix|thesis-tail|thesis-regions|thesis-faults)
+    thesis-matrix|thesis-tail|thesis-regions|thesis-faults|thesis-interval)
       final_validate_thesis_phase || return
       if [[ "$FINAL_BATCHES" == 512 ]]; then expected_bmax=512; fi
       ;;
@@ -261,4 +266,5 @@ final_print_campaign_contract() {
   printf 'fault=%s\n' "${FINAL_FAULT:-none}"
   printf 'faulty_operators=%s\n' "${FINAL_FAULTY_OPERATORS:-none}"
   printf 'min_selected=%s\n' "${FINAL_MIN_SELECTED:-exact}"
+  printf 'slot_interval=%s\n' "${FINAL_SLOT_INTERVAL:-none}"
 }

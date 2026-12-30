@@ -63,6 +63,7 @@ type suiteManifest struct {
 	RunOrder            []string                     `json:"run_order"`
 	ExecutionMode       string                       `json:"execution_mode"`
 	Schedule            string                       `json:"schedule"`
+	SlotInterval        string                       `json:"slot_interval,omitempty"`
 	ClusterStartups     int                          `json:"cluster_startups"`
 	RecoveryRuns        int                          `json:"recovery_runs"`
 	Deployment          map[string]string            `json:"deployment,omitempty"`

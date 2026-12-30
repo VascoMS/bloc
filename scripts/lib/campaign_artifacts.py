@@ -961,6 +961,7 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
         "extension-full": ({4, 7, 10}, None, 10, 1000, 10, "off"),
         "extension-boundary": ({4, 7, 10}, None, 10, 100, 10, "off"),
         "thesis-matrix": ({4, 7, 10}, [512] if manifest.get("batches") == [512] else [8, 32, 128], 10, 100, 10, "off"),
+        "thesis-interval": ({4, 7, 10}, [512] if manifest.get("batches") == [512] else [8, 32, 128], 1, 100, 10, "off"),
         "thesis-tail": ({4, 7, 10}, [32, 128], 10, 350, 10, "off"),
         "thesis-regions": ({4, 7, 10}, [32, 128], 10, 100, 10, "off"),
         "thesis-faults": ({4, 7, 10}, [128], 10, 100, 10, "off"),
@@ -1182,11 +1183,16 @@ def assert_final_phase(phase_root: Path, expected_topology: str, expected_phase:
     rows = [row for path in run_paths for row in read_csv(path) if row.get("phase") == "measured"]
     node_paths = list((phase_root / "scenarios").glob("**/node_measurements.csv"))
     node_rows = [row for path in node_paths for row in read_csv(path) if row.get("phase") == "measured"]
+    slot_interval = "12s" if expected_phase == "thesis-interval" else ""
+    if (manifest.get("slot_interval") or "") != slot_interval:
+        raise ValueError(f"{manifest_path}: slot interval is invalid")
     for path in run_paths:
         scenario_manifest_path = path.parent / "manifest.json"
         scenario_manifest = json.loads(scenario_manifest_path.read_text(encoding="utf-8-sig"))
         require_combine_workers(scenario_manifest, scenario_manifest_path)
         require_decode_workers(scenario_manifest, scenario_manifest_path)
+        if (scenario_manifest.get("slot_interval") or "") != slot_interval:
+            raise ValueError(f"{scenario_manifest_path}: slot interval is invalid")
     success_by_run = {
         (row.get("measurement_block", ""), row.get("run_id", "")): _true(row.get("success", "")) and _true(row.get("consistent", ""))
         for row in rows

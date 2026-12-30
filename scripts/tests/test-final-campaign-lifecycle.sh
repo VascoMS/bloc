@@ -636,6 +636,9 @@ FINAL_BLOCKS=1 FINAL_REPETITIONS=10 FINAL_WARMUPS=10 FINAL_BATCHES=128
 : >"$measurement_commands"
 final_execute_measurement "$measurement_slots_root"
 ! grep -Fq -- '--min-selected' "$measurement_commands" || { echo "honest measurement relaxed its exact batch size" >&2; exit 1; }
+! grep -Fq -- '--slot-interval' "$measurement_commands" || { echo "back-to-back measurement set a slot interval" >&2; exit 1; }
+FINAL_SLOT_INTERVAL=12s final_execute_measurement "$measurement_slots_root"
+grep -Fq -- '--slot-interval 12s' "$measurement_commands" || { echo "spaced measurement omitted its slot interval" >&2; exit 1; }
 FINAL_MIN_SELECTED=86 final_execute_measurement "$measurement_slots_root"
 grep -Fq -- '--min-selected 86' "$measurement_commands" || { echo "omitted-list measurement kept the exact batch size" >&2; exit 1; }
 

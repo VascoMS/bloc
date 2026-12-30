@@ -968,3 +968,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: Operators record their own timestamps, and a result can be downloaded only after its operator has finalized the slot, so the measured latency does not include collection. Results keep their format and are still compared across all operators.
 - Consequences: Slots follow each other with a shorter idle gap than in earlier AWS runs. This is one more reason not to pool earlier results with the final set. `harness_wall_us` is not comparable across this change. Compare the first launch with the earlier n4 gate before continuing.
 - Related files: `bloc-node/internal/app/eval_persistent.go`, `scripts/lib/final-campaign-lifecycle.sh`
+
+## 0048. Measure slots 12 seconds apart as a separate set
+
+- Date: 2026-12-30
+- Status: Accepted
+- Context: In the final set, the first slot after a pause of a few seconds took longer than slots run back to back. In the first three-region launches, its median was about 90 to 110 ms higher at batch 8 and 250 to 270 ms higher at batch 128. The difference was about 1 to 2 ms when all operators were in one zone, so it depends on network round trips. The exact mechanism is not proven; a congestion window that shrinks while the connection is idle would explain it. Ethereum slots are 12 seconds apart.
+- Options considered: report only the pauses that the existing runs contain; replace the back-to-back runs; or add runs with 12 seconds between slot starts.
+- Decision: Keep the back-to-back set and add the `thesis-interval` phase. `eval-remote --slot-interval 12s` waits before every slot, including the first one of a block. The user chose this on 2026-12-30.
+- Rationale: The spaced runs match how BLOC would be used. The back-to-back runs show what sustained load does, and each existing launch and batch has only nine measured slots after a pause.
+- Consequences: The two sets use different sources, although the operator code is the same, and must not be pooled. Real deployments may carry other traffic between slots, which this does not model. Each launch still needs the user's approval.
+- Related files: `bloc-node/internal/app/eval_remote.go`, `scripts/lib/final-campaign-contract.sh`, `deploy/ec2/plan-final-thesis-matrix.sh`, `docs/VALIDATION.md`

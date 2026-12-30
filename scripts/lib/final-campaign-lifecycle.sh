@@ -91,6 +91,7 @@ final_run_campaign_lifecycle() {
     --arg operator_instance_type "${FINAL_OPERATOR_INSTANCE_TYPE:-t3.small}" \
     --arg acs_trace_schema "${FINAL_ACS_TRACE_SCHEMA:-}" --arg stream_mode "${FINAL_STREAM_MODE:-fresh}" \
     --arg fault_mode "${FINAL_FAULT:-none}" --arg faulty_operators "${FINAL_FAULTY_OPERATORS:-}" \
+    --arg slot_interval "${FINAL_SLOT_INTERVAL:-}" \
     --slurpfile bundle "$FINAL_BUNDLE_ROOT/bundle-manifest.json" \
     '{schema_version:"bloc-final-campaign-phase-v1",status:$status,phase:$phase,topology:$topology,node_count:$n,
       source_sha:$source,bloc_image:$bloc,mempool_image:$mempool,bundle_version:$bundle[0].version,
@@ -98,7 +99,7 @@ final_run_campaign_lifecycle() {
       batches:($batches | split(",") | map(tonumber)),seed:$seed,deadline:$deadline,warmups:$warmups,repetitions:$repetitions,blocks:$blocks,
       sampler:$sampler,acs_trace_schema:$acs_trace_schema,stream_mode:$stream_mode,max_combine_workers:$max_combine_workers,max_decode_workers:$max_decode_workers,
       operator_instance_type:$operator_instance_type,
-      fault_mode:$fault_mode,faulty_operators:($faulty_operators | split(",") | map(tonumber)),
+      slot_interval:$slot_interval,fault_mode:$fault_mode,faulty_operators:($faulty_operators | split(",") | map(tonumber)),
       execution_mode:"persistent",echo_mode:"broadcast",selective_echo_enabled:false}' \
     >"$artifact_root/manifest.json"
   if [[ "$status" -eq 0 ]]; then
@@ -470,6 +471,7 @@ final_execute_measurement() {
         --out-dir "results/$FINAL_EXPERIMENT_ID/block-$((block+1))/batch-$batch"
         --image-tag "$FINAL_BLOC_IMAGE" --git-commit "$FINAL_SOURCE_SHA")
       [[ -z "${FINAL_MIN_SELECTED:-}" ]] || evaluator_command+=(--min-selected "$FINAL_MIN_SELECTED")
+      [[ -z "${FINAL_SLOT_INTERVAL:-}" ]] || evaluator_command+=(--slot-interval "$FINAL_SLOT_INTERVAL")
       cell_status=0
       final_run_remote_job "$key" "$host" "$job_id" "${evaluator_command[@]}" || cell_status=1
       if [[ "${FINAL_SAMPLER:-off}" == on ]]; then

@@ -1,6 +1,6 @@
 # Status
 
-- Last reviewed: `2026-12-29`
+- Last reviewed: `2026-12-30`
 - Active milestone: `M5. Performance, Scaling, And Resource Evidence`
 - Latest completed milestone: `M4. Evaluation Readiness And Prototype Hardening`
 - Last known good source: `7d462dc58e6c6a2f763deeded120cd9891fecd63`
@@ -869,29 +869,18 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Decide whether to run the other 11 cells of the matrix on current `main`.
-   The minimum penalty (decision 0044, issue #49) is integrated but has not run
-   on AWS.
-   [Pull request 48](https://github.com/VascoMS/bloc/pull/48) brought the
-   review fixes, share proofs, list quotas, and signed placeholders (decisions
-   0039 to 0042, issue #47) into `main`. It changes runtime
-   behavior after frozen source `b718bed`, so the accepted 12-cell gate remains the baseline before this change. One n10/B512 three-region arm of
-   source `eb7be30` passed 30/30 on 2026-12-28 with total-slot p50 `2001.85 ms`
-   (October: `2301.66 ms`). The same arm from source `8332a03`, with list quotas and
-   signed placeholders, passed 30/30 on 2026-12-29 with p50 `2101.92 ms`. The other
-   11 cells have not run on either source. Encrypted corpora must be regenerated as
-   `bloc-encrypted-corpus-v2`. A new
-   campaign still needs its own full 30-attempt gate, plus campaign-contract support for
-   `max_share_workers`. Cluster configs must be regenerated to include
-   verification keys.
-2. Hold issue #39's six 1,000-observation phases until the user resumes them.
-   The 12 n4/n7/n10 × B8/32/128/512 30-attempt gates have passed. When
-   resumed, use `c8i.2xlarge` 8/8 from frozen source `b718bed`, unique new
-   arm IDs, and separate B8/32/128 `latency` and B512 `extension-full` phases
-   for each committee. Recheck quota, offering, occupancy, image, bundle, and
-   the $60 gross campaign stop ceiling before each deployment, and prove
-   authenticated cleanup before the next. Use issue #38's result methodology;
-   keep gate, historical, and both stopped invalid diagnostics distinct.
+1. Prepare the final thesis latency set (decision 0046). The runner, validator,
+   and 39-launch plan are ready and tested locally; nothing has run on AWS.
+   Next: freeze one source, build one image pair, generate six bundles with
+   eight share workers, request the `us-east-1` and `ap-northeast-1` vCPU
+   increases, and get the user's launch approval. Until the set is complete, the
+   12-cell gate on `b718bed` is the accepted baseline. The later single n10/B512
+   checks were p50 `2001.85 ms` (source `eb7be30`, 2026-12-28) and `2101.92 ms`
+   (source `8332a03`, 2026-12-29), each 30/30. Neither may be pooled with the
+   final set.
+2. Issue #39's six 1,000-observation phases on frozen source `b718bed` are
+   superseded by the final set in item 1. Keep its gate, historical, and both
+   stopped invalid diagnostics distinct.
 3. Preserve issue #35's complete local bounded-decode campaign and issues #36
    and #37's separately retained n4/n7 AWS pilot arms, worker provenance,
    checksum manifests, and verified cleanup. Keep issue #36's p1/p2/p3 attempts

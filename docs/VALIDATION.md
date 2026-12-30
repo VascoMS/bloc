@@ -1316,6 +1316,50 @@ the distributed BLOC sidecars publish the same deterministic ordered plaintext
 transaction set. Builder API adaptation, execution payload construction,
 DVT/SSV signing, and block publication are not part of any measured interval.
 
+### Final Thesis Latency Set
+
+Decision 0046 replaces the planned 1,000-attempt matrix with one set of 39
+launches, printed by `deploy/ec2/plan-final-thesis-matrix.sh`:
+
+| Phase | Layout | Batches | Attempts per launch | Launches per n |
+|---|---|---|---:|---:|
+| `thesis-matrix` | US East, Ireland, Frankfurt | 8, 32, 128 (one deployment); 512 | 100 | 3 + 3 |
+| `thesis-tail` | US East, Ireland, Frankfurt | 32, 128 | 350 | 2 |
+| `thesis-regions` | one zone; US East, Frankfurt, Tokyo | 32, 128 | 100 | 1 + 1 |
+| `thesis-faults` | US East, Ireland, Frankfurt | 128 | 100 | 3 (one per fault) |
+
+Each launch adds ten warm-up slots per batch and runs in ten blocks.
+Rules for reporting:
+
+- Pool the launches of a main cell: 300 attempts for batches 8 and 512, and
+  1,000 for batches 32 and 128. Report each launch's median beside the pooled
+  value. Report p99 only for the 1,000-attempt cells.
+- Pooled attempts are not independent across launches. Resample whole launches
+  and then attempts within them when giving confidence intervals.
+- Keep region and fault runs separate from the main cells. Each has one launch,
+  so report median and p95 only.
+- Total latency includes the slowest operator, whether honest or faulty.
+- With `omit-proposal`, an accepted empty list leaves its quota unused. A slot
+  may then select fewer than 128 transactions, down to 86, 78, and 76 for n4,
+  n7, and n10. Report the selected count with the latency. Every other run must
+  select the full batch.
+- `fault-evidence.json` records the fault argument of every running operator.
+  The validator requires it on exactly the last `f` operators.
+- Retry a failed launch under the same ID with `-r2`, `-r3`, and so on. Keep
+  the failed one. The set fails if a planned run has two complete launches.
+
+After the last launch, accept the whole set:
+
+```sh
+bash deploy/ec2/plan-final-thesis-matrix.sh > thesis-plan.json
+python3 scripts/lib/campaign_artifacts.py assert-thesis-set \
+  --plan thesis-plan.json --results-root results/ec2
+```
+
+This repeats every phase check and rejects missing runs, mixed sources, mixed
+images, and mixed bundles. Results from before the frozen source stay outside
+the set.
+
 ### Shared Final-Campaign Contract
 
 The replacement campaign is frozen at clean source

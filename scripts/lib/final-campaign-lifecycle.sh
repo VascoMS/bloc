@@ -168,8 +168,8 @@ final_shell_join() {
 final_run_remote_job() {
   local key="$1" host="$2" job_id="$3" job_command start_command status_command state exit_status
   local start_attempt=1 poll_attempt=1
-  local max_polls="${FINAL_REMOTE_JOB_MAX_POLLS:-180}"
-  local poll_interval="${FINAL_REMOTE_JOB_POLL_INTERVAL:-10}"
+  local max_polls="${FINAL_REMOTE_JOB_MAX_POLLS:-600}"
+  local poll_interval="${FINAL_REMOTE_JOB_POLL_INTERVAL:-3}"
   shift 3
   job_command="${FINAL_REMOTE_JOB_COMMAND:-/opt/bloc/ec2/run-final-remote-job.sh}"
   [[ "$max_polls" =~ ^[1-9][0-9]*$ ]] || { echo "invalid remote job poll bound: $max_polls" >&2; return 1; }
@@ -218,6 +218,24 @@ final_run_remote_job() {
   return 1
 }
 
+# Runs "$command <node json> <args...>" for every operator at the same time and
+# waits for all of them. Fails if any operator fails.
+final_for_each_node() {
+  local artifact_root="$1" command="$2" nodes node pid status=0
+  local -a pids=()
+  shift 2
+  nodes="$(jq -c '.nodes | sort_by(.id)[]' "$artifact_root/inventory.json")" || return 1
+  [[ -n "$nodes" ]] || { echo "inventory lists no operators: $artifact_root" >&2; return 1; }
+  while IFS= read -r node; do
+    "$command" "$node" "$@" &
+    pids+=("$!")
+  done <<<"$nodes"
+  for pid in "${pids[@]}"; do
+    wait "$pid" || status=1
+  done
+  return "$status"
+}
+
 final_wait_host_ready() {
   local key="$1" host="$2" attempt=1
   while [[ "$attempt" -le 60 ]]; do
@@ -256,23 +274,32 @@ final_materialize_public() {
 }
 
 final_stage_hosts() {
-  local artifact_root="$1" corpus_hash node id host key secret
+  local artifact_root="$1" corpus_hash controller_pid status=0
   corpus_hash="$(jq -er '.file_sha256["encrypted-corpus.json"]' "$FINAL_BUNDLE_ROOT/bundle-manifest.json")" || return 1
-  while IFS= read -r node; do
-    id="$(jq -r .id <<<"$node")"; host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
-    secret="$FINAL_BUNDLE_ROOT/secrets/operator-$id.json"
-    final_wait_host_ready "$key" "$host" || return 1
-    final_ssh "$key" "$host" 'sudo mkdir -p /etc/bloc /opt/bloc/ec2 && sudo chown ubuntu:ubuntu /etc/bloc /opt/bloc/ec2' || return 1
-    final_scp "$key" "$artifact_root/generated-public/cluster.json" "$host" /etc/bloc/cluster.json || return 1
-    final_scp "$key" "$artifact_root/generated-public/cluster.crs" "$host" /etc/bloc/cluster.crs || return 1
-    final_scp "$key" "$FINAL_BUNDLE_ROOT/encrypted-corpus.json" "$host" /etc/bloc/encrypted-corpus.json || return 1
-    final_scp "$key" "$secret" "$host" /etc/bloc/operator.json || return 1
-    final_scp "$key" "$FINAL_REPO_ROOT/deploy/ec2/operator-compose.yaml" "$host" /etc/bloc/operator-compose.yaml || return 1
-    final_scp "$key" "$FINAL_REPO_ROOT/deploy/ec2/sample-container-resources.sh" "$host" /opt/bloc/ec2/sample-container-resources.sh || return 1
-    final_ssh "$key" "$host" "chmod 644 /etc/bloc/cluster.json /etc/bloc/cluster.crs /etc/bloc/encrypted-corpus.json && chmod 600 /etc/bloc/operator.json && sudo chown 10001:10001 /etc/bloc/operator.json && chmod 700 /opt/bloc/ec2/sample-container-resources.sh && test \"\$(sha256sum /etc/bloc/encrypted-corpus.json | awk '{print \$1}')\" = '$corpus_hash'" || return 1
-  done < <(jq -c '.nodes | sort_by(.id)[]' "$artifact_root/inventory.json")
+  final_stage_controller "$artifact_root" &
+  controller_pid=$!
+  final_for_each_node "$artifact_root" final_stage_operator "$artifact_root" "$corpus_hash" || status=1
+  wait "$controller_pid" || status=1
+  return "$status"
+}
 
-  local controller controller_host controller_key
+final_stage_operator() {
+  local node="$1" artifact_root="$2" corpus_hash="$3" id host key secret
+  id="$(jq -r .id <<<"$node")"; host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
+  secret="$FINAL_BUNDLE_ROOT/secrets/operator-$id.json"
+  final_wait_host_ready "$key" "$host" || return 1
+  final_ssh "$key" "$host" 'sudo mkdir -p /etc/bloc /opt/bloc/ec2 && sudo chown ubuntu:ubuntu /etc/bloc /opt/bloc/ec2' || return 1
+  final_scp "$key" "$artifact_root/generated-public/cluster.json" "$host" /etc/bloc/cluster.json || return 1
+  final_scp "$key" "$artifact_root/generated-public/cluster.crs" "$host" /etc/bloc/cluster.crs || return 1
+  final_scp "$key" "$FINAL_BUNDLE_ROOT/encrypted-corpus.json" "$host" /etc/bloc/encrypted-corpus.json || return 1
+  final_scp "$key" "$secret" "$host" /etc/bloc/operator.json || return 1
+  final_scp "$key" "$FINAL_REPO_ROOT/deploy/ec2/operator-compose.yaml" "$host" /etc/bloc/operator-compose.yaml || return 1
+  final_scp "$key" "$FINAL_REPO_ROOT/deploy/ec2/sample-container-resources.sh" "$host" /opt/bloc/ec2/sample-container-resources.sh || return 1
+  final_ssh "$key" "$host" "chmod 644 /etc/bloc/cluster.json /etc/bloc/cluster.crs /etc/bloc/encrypted-corpus.json && chmod 600 /etc/bloc/operator.json && sudo chown 10001:10001 /etc/bloc/operator.json && chmod 700 /opt/bloc/ec2/sample-container-resources.sh && test \"\$(sha256sum /etc/bloc/encrypted-corpus.json | awk '{print \$1}')\" = '$corpus_hash'" || return 1
+}
+
+final_stage_controller() {
+  local artifact_root="$1" controller controller_host controller_key
   controller="$(jq -c .controller "$artifact_root/inventory.json")"; controller_host="$(jq -r .public_ip <<<"$controller")"
   controller_key="$(final_topology_key_for_host "$controller")"
   final_wait_host_ready "$controller_key" "$controller_host" || return 1
@@ -297,42 +324,59 @@ final_pull_one_image() {
 }
 
 final_pull_verify_images() {
-  local artifact_root="$1" host_json host key
-  while IFS= read -r host_json; do
-    host="$(jq -r .public_ip <<<"$host_json")"; key="$(final_topology_key_for_host "$host_json")"
-    final_pull_one_image "$key" "$host" "$FINAL_BLOC_IMAGE" || return 1
-    final_pull_one_image "$key" "$host" "$FINAL_MEMPOOL_IMAGE" || return 1
-  done < <(jq -c '.nodes[]' "$artifact_root/inventory.json")
-  host_json="$(jq -c .controller "$artifact_root/inventory.json")"; host="$(jq -r .public_ip <<<"$host_json")"
-  key="$(final_topology_key_for_host "$host_json")"
-  final_pull_one_image "$key" "$host" "$FINAL_BLOC_IMAGE" || return 1
+  local artifact_root="$1" controller controller_pid status=0
+  controller="$(jq -c .controller "$artifact_root/inventory.json")" || return 1
+  final_pull_host_images "$controller" "$FINAL_BLOC_IMAGE" &
+  controller_pid=$!
+  final_for_each_node "$artifact_root" final_pull_host_images "$FINAL_BLOC_IMAGE" "$FINAL_MEMPOOL_IMAGE" || status=1
+  wait "$controller_pid" || status=1
+  return "$status"
+}
+
+final_pull_host_images() {
+  local host_json="$1" host key image
+  shift
+  host="$(jq -r .public_ip <<<"$host_json")"; key="$(final_topology_key_for_host "$host_json")"
+  for image in "$@"; do
+    final_pull_one_image "$key" "$host" "$image" || return 1
+  done
 }
 
 # Records the fault argument of every running operator container, so an
 # accepted fault run proves which operators misbehaved.
 final_start_services() {
-  local artifact_root="$1" node id host key fault argument evidence='[]'
-  while IFS= read -r node; do
-    id="$(jq -r .id <<<"$node")"; host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
-    fault=""
-    [[ ",${FINAL_FAULTY_OPERATORS:-}," != *",$id,"* ]] || fault="${FINAL_FAULT:?faulty operators require a fault mode}"
-    final_ssh "$key" "$host" "cd /etc/bloc && NODE_ID='$id' BLOC_IMAGE='$FINAL_BLOC_IMAGE' MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE' MEMPOOL_MAX_ITEMS='$FINAL_BMAX' BLOC_FAULT='$fault' docker compose -f operator-compose.yaml up -d" || return 1
-    argument="$(final_ssh "$key" "$host" "docker inspect bloc-bloc-node-1 --format '{{range .Args}}{{println .}}{{end}}' | grep -e '^--fault='")" || return 1
-    [[ "$argument" == "--fault=$fault" ]] || {
-      echo "operator $id runs with '$argument', expected '--fault=$fault'" >&2
-      return 1
-    }
-    evidence="$(jq -c --argjson id "$id" --arg argument "$argument" '. + [{id:$id,fault_argument:$argument}]' <<<"$evidence")" || return 1
-  done < <(jq -c '.nodes[]' "$artifact_root/inventory.json")
-  jq '{nodes:.}' <<<"$evidence" >"$artifact_root/fault-evidence.json"
+  local artifact_root="$1" evidence_dir="$1/fault-evidence.d" status=0
+  rm -rf "$evidence_dir"
+  mkdir -p "$evidence_dir" || return 1
+  final_for_each_node "$artifact_root" final_start_operator "$evidence_dir" || status=1
+  if [[ "$status" -eq 0 ]]; then
+    jq -s '{nodes:sort_by(.id)}' "$evidence_dir"/*.json >"$artifact_root/fault-evidence.json" || status=1
+  fi
+  rm -rf "$evidence_dir"
+  return "$status"
+}
+
+final_start_operator() {
+  local node="$1" evidence_dir="$2" id host key fault="" argument
+  id="$(jq -r .id <<<"$node")"; host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
+  [[ ",${FINAL_FAULTY_OPERATORS:-}," != *",$id,"* ]] || fault="${FINAL_FAULT:?faulty operators require a fault mode}"
+  final_ssh "$key" "$host" "cd /etc/bloc && NODE_ID='$id' BLOC_IMAGE='$FINAL_BLOC_IMAGE' MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE' MEMPOOL_MAX_ITEMS='$FINAL_BMAX' BLOC_FAULT='$fault' docker compose -f operator-compose.yaml up -d" || return 1
+  argument="$(final_ssh "$key" "$host" "docker inspect bloc-bloc-node-1 --format '{{range .Args}}{{println .}}{{end}}' | grep -e '^--fault='")" || return 1
+  [[ "$argument" == "--fault=$fault" ]] || {
+    echo "operator $id runs with '$argument', expected '--fault=$fault'" >&2
+    return 1
+  }
+  jq -n --argjson id "$id" --arg argument "$argument" '{id:$id,fault_argument:$argument}' >"$evidence_dir/$id.json"
 }
 
 final_health_gate() {
-  local artifact_root="$1" node host key
-  while IFS= read -r node; do
-    host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
-    final_wait_node_healthy "$key" "$host" || return 1
-  done < <(jq -c '.nodes[]' "$artifact_root/inventory.json")
+  final_for_each_node "$1" final_check_operator_health
+}
+
+final_check_operator_health() {
+  local node="$1" host key
+  host="$(jq -r .public_ip <<<"$node")"; key="$(final_topology_key_for_host "$node")"
+  final_wait_node_healthy "$key" "$host"
 }
 
 final_wait_node_healthy() {
@@ -444,7 +488,7 @@ final_execute_measurement() {
 }
 
 final_recover_artifacts() {
-  local artifact_root="$1" inventory="$artifact_root/inventory.json" host_json host key id
+  local artifact_root="$1" inventory="$1/inventory.json" host_json host key
   [[ -s "$inventory" ]] || return 0
   jq -e '(.controller.public_ip | type == "string" and length > 0) and (.nodes | type == "array")' "$inventory" >/dev/null 2>&1 || return 0
   host_json="$(jq -c .controller "$inventory")"; host="$(jq -r .public_ip <<<"$host_json")"; key="$(final_topology_key_for_host "$host_json")"
@@ -454,12 +498,15 @@ final_recover_artifacts() {
     mkdir -p "$artifact_root/controller-jobs"
     final_rsync "$key" /opt/bloc/ec2/jobs/ "$host" "$artifact_root/controller-jobs/" || return 1
   fi
-  while IFS= read -r host_json; do
-    id="$(jq -r .id <<<"$host_json")"; host="$(jq -r .public_ip <<<"$host_json")"; key="$(final_topology_key_for_host "$host_json")"
-    mkdir -p "$artifact_root/logs/node-$id"
-    final_ssh "$key" "$host" "cd /etc/bloc && NODE_ID='$id' BLOC_IMAGE='$FINAL_BLOC_IMAGE' MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE' MEMPOOL_MAX_ITEMS='$FINAL_BMAX' docker compose -f operator-compose.yaml logs --no-color" >"$artifact_root/logs/node-$id/compose.log" 2>&1 || true
-    if [[ "$FINAL_SAMPLER" == on ]]; then
-      final_rsync "$key" /opt/bloc/ec2/resources/ "$host" "$artifact_root/logs/node-$id/resources/" 2>/dev/null || return 1
-    fi
-  done < <(jq -c '.nodes[]' "$inventory")
+  final_for_each_node "$artifact_root" final_recover_operator "$artifact_root"
+}
+
+final_recover_operator() {
+  local host_json="$1" artifact_root="$2" id host key
+  id="$(jq -r .id <<<"$host_json")"; host="$(jq -r .public_ip <<<"$host_json")"; key="$(final_topology_key_for_host "$host_json")"
+  mkdir -p "$artifact_root/logs/node-$id"
+  final_ssh "$key" "$host" "cd /etc/bloc && NODE_ID='$id' BLOC_IMAGE='$FINAL_BLOC_IMAGE' MEMPOOL_IMAGE='$FINAL_MEMPOOL_IMAGE' MEMPOOL_MAX_ITEMS='$FINAL_BMAX' docker compose -f operator-compose.yaml logs --no-color" >"$artifact_root/logs/node-$id/compose.log" 2>&1 || true
+  if [[ "$FINAL_SAMPLER" == on ]]; then
+    final_rsync "$key" /opt/bloc/ec2/resources/ "$host" "$artifact_root/logs/node-$id/resources/" 2>/dev/null || return 1
+  fi
 }

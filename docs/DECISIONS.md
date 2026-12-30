@@ -957,3 +957,14 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Rationale: Attempts within one launch share instances and network conditions, so several launches show variation that one long launch hides. Medians and p95 do not need 1,000 attempts. Share generation ran on one core in earlier AWS runs only because the campaign tools could not set its worker count.
 - Consequences: No earlier AWS result may be pooled with this set. A protocol change after the first launch invalidates the set. With an omitted list, the equal list quotas leave part of the batch unused, so those runs select fewer than 128 transactions and must be reported with their selected count. An AWS launch still needs the user's explicit approval.
 - Related files: `deploy/ec2/plan-final-thesis-matrix.sh`, `scripts/lib/final-campaign-contract.sh`, `scripts/lib/campaign_artifacts.py`, `docs/VALIDATION.md`
+
+## 0047. Collect remote slot results in parallel
+
+- Date: 2026-12-30
+- Status: Accepted
+- Context: `eval-remote` downloaded each operator's full result one after another, and downloaded all of them again until the last operator was ready. In the accepted AWS gate, an n10/B512 slot took about 8.7 s although the protocol took about 2.1 s.
+- Options considered: keep the sequential collection; return smaller results; or ask all operators at the same time.
+- Decision: Ask every operator that has not answered yet at the same time, and never download a finished result twice. Campaign scripts also prepare hosts in parallel and check for finished blocks every three seconds.
+- Rationale: Operators record their own timestamps, and a result can be downloaded only after its operator has finalized the slot, so the measured latency does not include collection. Results keep their format and are still compared across all operators.
+- Consequences: Slots follow each other with a shorter idle gap than in earlier AWS runs. This is one more reason not to pool earlier results with the final set. `harness_wall_us` is not comparable across this change. Compare the first launch with the earlier n4 gate before continuing.
+- Related files: `bloc-node/internal/app/eval_persistent.go`, `scripts/lib/final-campaign-lifecycle.sh`

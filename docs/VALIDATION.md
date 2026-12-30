@@ -1348,6 +1348,10 @@ Rules for reporting:
 - Retry a failed launch under the same ID with `-r2`, `-r3`, and so on. Keep
   the failed one. The set fails if a planned run has two complete launches.
 
+Two launches may run at the same time when the vCPU limits allow it. Each has
+its own instances, networks, keys, Terraform state, and result directory, all
+named by its launch ID. Start a pair only if both fit the remaining budget.
+
 After the last launch, accept the whole set:
 
 ```sh

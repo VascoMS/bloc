@@ -11,7 +11,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -997,6 +1000,67 @@ func TestPollResultsStopsOnTerminalFailureAndRetainsReason(t *testing.T) {
 	}
 	if got := err.Error(); got != "node 1 reported terminal failure for slot 12: share" {
 		t.Fatalf("error = %q", got)
+	}
+}
+
+func TestPollResultsFetchesAllNodesConcurrently(t *testing.T) {
+	const nodes = 4
+	var arrived sync.WaitGroup
+	arrived.Add(nodes)
+	released := make(chan struct{})
+	go func() {
+		arrived.Wait()
+		close(released)
+	}()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		arrived.Done()
+		select {
+		case <-released:
+		case <-time.After(2 * time.Second):
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		writeJSON(w, http.StatusOK, Result{Slot: 9, NodeID: uint64(id), Metrics: Metrics{MetricsFinalized: true}})
+	}))
+	defer server.Close()
+
+	results, err := pollResultsForSlotWithURL(server.Client(), nodes, 9, time.Nanosecond, func(id int) string {
+		return fmt.Sprintf("%s/result?id=%d", server.URL, id)
+	})
+	if err != nil {
+		t.Fatalf("nodes were not requested concurrently: %v", err)
+	}
+	for i, result := range results {
+		if result.NodeID != uint64(i) {
+			t.Fatalf("results are not ordered by node: %+v", results)
+		}
+	}
+}
+
+func TestPollResultsDoesNotDownloadCompletedResultAgain(t *testing.T) {
+	var requests [2]atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id, _ := strconv.Atoi(r.URL.Query().Get("id"))
+		if requests[id].Add(1) < 3 && id == 1 {
+			writeJSON(w, http.StatusAccepted, map[string]string{"status": "pending"})
+			return
+		}
+		writeJSON(w, http.StatusOK, Result{Slot: 9, NodeID: uint64(id), Metrics: Metrics{MetricsFinalized: true}})
+	}))
+	defer server.Close()
+
+	results, err := pollResultsForSlotWithURL(server.Client(), 2, 9, 5*time.Second, func(id int) string {
+		return fmt.Sprintf("%s/result?id=%d", server.URL, id)
+	})
+	if err != nil || len(results) != 2 {
+		t.Fatalf("results = %d, err = %v", len(results), err)
+	}
+	if got := requests[0].Load(); got != 1 {
+		t.Fatalf("completed result was downloaded %d times, want 1", got)
+	}
+	if got := requests[1].Load(); got != 3 {
+		t.Fatalf("pending node was requested %d times, want 3", got)
 	}
 }
 

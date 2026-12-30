@@ -109,18 +109,23 @@ if task6_selected image-pull-retry; then
   printf '%s\n' '{"controller":{"public_ip":"192.0.2.1"},"nodes":[{"id":0,"public_ip":"192.0.2.10"},{"id":1,"public_ip":"192.0.2.11"}]}' >"$image_inventory_root/inventory.json"
   FINAL_BLOC_IMAGE="$test_image"
   FINAL_MEMPOOL_IMAGE='123456789012.dkr.ecr.us-east-1.amazonaws.com/mempool-il@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
-  image_verify_calls=()
+  image_verify_log="$image_inventory_root/verify.log"
+  : >"$image_verify_log"
   final_topology_key_for_host() { printf 'test-key.pem\n'; }
   final_pull_one_image() {
-    image_verify_calls+=("$2|$3")
+    printf '%s|%s\n' "$2" "$3" >>"$image_verify_log"
     [[ "$2" != 192.0.2.10 || "$3" != "$FINAL_BLOC_IMAGE" ]]
   }
   if final_pull_verify_images "$image_inventory_root"; then
     echo "image verification masked the first operator failure" >&2
     exit 1
   fi
-  [[ "${#image_verify_calls[@]}" -eq 1 ]] || {
-    echo "image verification continued after the first operator failure" >&2
+  [[ "$(grep -c '^192.0.2.10|' "$image_verify_log")" -eq 1 ]] || {
+    echo "image verification continued on an operator that had already failed" >&2
+    exit 1
+  }
+  [[ "$(grep -c '^192.0.2.11|' "$image_verify_log")" -eq 2 && "$(grep -c '^192.0.2.1|' "$image_verify_log")" -eq 1 ]] || {
+    echo "image verification did not cover every host" >&2
     exit 1
   }
   unset -f final_topology_key_for_host final_pull_one_image
@@ -137,26 +142,32 @@ if task6_selected host-loop-fail-closed; then
   FINAL_EXPERIMENT_ID=test-campaign
   FINAL_NODE_COUNT=3
   final_topology_key_for_host() { printf 'test-key.pem\n'; }
-  host_loop_calls=()
+  host_loop_log="$host_loop_root/ssh.log"
+  : >"$host_loop_log"
   final_ssh() {
-    host_loop_calls+=("$2|$3")
-    [[ "$2" != 192.0.2.10 ]]
+    printf '%s|%s\n' "$2" "$3" >>"$host_loop_log"
+    [[ "$2" != 192.0.2.10 ]] || return 1
+    [[ "$3" != *'docker inspect'* ]] || printf '%s\n' '--fault='
   }
 
   if final_start_services "$host_loop_root"; then
     echo "service startup masked the first operator failure" >&2
     exit 1
   fi
-  [[ "${#host_loop_calls[@]}" -eq 1 ]] || {
-    echo "service startup continued after the first operator failure" >&2
+  [[ "$(grep -c '^192.0.2.10|' "$host_loop_log")" -eq 1 && ! -e "$host_loop_root/fault-evidence.json" ]] || {
+    echo "service startup continued on an operator that had already failed" >&2
     exit 1
   }
-  [[ "${host_loop_calls[0]}" == *"MEMPOOL_MAX_ITEMS='512'"* ]] || {
+  [[ "$(grep -c "MEMPOOL_MAX_ITEMS='512'" "$host_loop_log")" -eq 3 ]] || {
     echo "service startup omitted the validated bundle BMax" >&2
     exit 1
   }
 
   host_loop_calls=()
+  final_ssh() {
+    host_loop_calls+=("$2|$3")
+    [[ "$2" != 192.0.2.10 ]]
+  }
   if final_sampler_start "$host_loop_root" 1 8; then
     echo "sampler startup masked the first operator failure" >&2
     exit 1
@@ -357,6 +368,52 @@ fi
 unset -f final_ssh sleep
 unset FINAL_REMOTE_JOB_COMMAND FINAL_REMOTE_JOB_MAX_POLLS FINAL_REMOTE_JOB_POLL_INTERVAL
 
+# Every host step must overlap across hosts: each fake remote command waits
+# until all four operators have reached the same step, and fails otherwise.
+parallel_root="$fixture/parallel-hosts"
+mkdir -p "$parallel_root/bundle/secrets" "$parallel_root/generated-public" "$parallel_root/logs"
+printf '%s\n' '{"file_sha256":{"encrypted-corpus.json":"corpus-hash"}}' >"$parallel_root/bundle/bundle-manifest.json"
+printf '%s\n' '{"controller":{"public_ip":"192.0.2.1"},"nodes":[{"id":0,"public_ip":"192.0.2.10"},{"id":1,"public_ip":"192.0.2.11"},{"id":2,"public_ip":"192.0.2.12"},{"id":3,"public_ip":"192.0.2.13"}]}' >"$parallel_root/inventory.json"
+(
+  # Earlier cases replaced and removed some of these functions.
+  source "$repo_root/scripts/lib/final-campaign-lifecycle.sh"
+  FINAL_BUNDLE_ROOT="$parallel_root/bundle" FINAL_REPO_ROOT="$repo_root"
+  FINAL_BLOC_IMAGE='123456789012.dkr.ecr.us-east-1.amazonaws.com/bloc-node@sha256:aa'
+  FINAL_MEMPOOL_IMAGE='123456789012.dkr.ecr.us-east-1.amazonaws.com/mempool-il@sha256:bb'
+  FINAL_BMAX=128 FINAL_SAMPLER=off
+  final_topology_key_for_host() { printf 'test-key.pem\n'; }
+  final_scp() { :; }
+  final_rsync() { :; }
+  final_ssh() {
+    local waited=0
+    if [[ "$2" != 192.0.2.1 ]]; then
+      : >"$parallel_barrier/$2"
+      while [[ "$(find "$parallel_barrier" -type f | wc -l)" -lt 4 ]]; do
+        waited=$((waited + 1))
+        if [[ "$waited" -gt 40 || -e "$parallel_barrier.serial" ]]; then
+          : >"$parallel_barrier.serial"
+          return 1
+        fi
+        /bin/sleep 0.05
+      done
+    fi
+    [[ "$3" != *'docker inspect bloc'* ]] || printf '%s\n' '--fault='
+  }
+  sleep() { :; }
+  for step in final_stage_hosts final_pull_verify_images final_start_services final_health_gate final_recover_artifacts; do
+    parallel_barrier="$parallel_root/$step"
+    mkdir -p "$parallel_barrier"
+    if ! "$step" "$parallel_root" >/dev/null 2>&1 || [[ -e "$parallel_barrier.serial" ]]; then
+      echo "$step handled operators one at a time" >&2
+      exit 1
+    fi
+  done
+  jq -e '[.nodes[].id] == [0,1,2,3]' "$parallel_root/fault-evidence.json" >/dev/null || {
+    echo "parallel startup lost or reordered operator fault evidence" >&2
+    exit 1
+  }
+)
+
 empty_cleanup="$fixture/empty-cleanup.json"
 nonempty_cleanup="$fixture/nonempty-cleanup.json"
 printf '%s\n' '{"regions":{"us-east-1":{"query_succeeded":true,"instances":[],"volumes":[],"vpcs":[],"subnets":[],"security_groups":[],"route_tables":[],"key_pairs":[],"peering_connections":[]}},"iam":{"query_succeeded":true,"roles":[],"instance_profiles":[]},"terraform_state":[]}' >"$empty_cleanup"
@@ -450,7 +507,7 @@ if final_stage_hosts "$stage_root"; then
   echo "staging ignored a failed copy" >&2
   exit 1
 fi
-[[ "$(grep -c '^scp|' "$stage_log")" -eq 1 ]] || { echo "staging continued after a failed copy" >&2; exit 1; }
+[[ "$(grep -c '^scp|192.0.2.10|' "$stage_log")" -eq 1 && "$(grep -c '^scp|192.0.2.1|' "$stage_log")" -eq 1 ]] || { echo "staging continued after a failed copy" >&2; exit 1; }
 unset -f final_topology_key_for_host final_ssh final_scp sleep
 
 health_root="$fixture/health"
@@ -472,7 +529,7 @@ final_ssh() {
 }
 sleep() { health_sleeps=$((health_sleeps + 1)); }
 
-final_health_gate "$health_root" || { echo "health gate did not retry until readiness" >&2; exit 1; }
+final_wait_node_healthy test-key.pem 192.0.2.10 || { echo "health gate did not retry until readiness" >&2; exit 1; }
 [[ "$health_attempts" -eq 3 && "$health_sleeps" -eq 2 ]] || {
   echo "health gate used an unexpected retry schedule" >&2
   exit 1
@@ -489,7 +546,7 @@ grep -Fq '= 512' <<<"${health_commands[*]}" || {
 health_attempts=0
 health_sleeps=0
 health_always_fail=1
-if final_health_gate "$health_root" 2>/dev/null; then
+if final_wait_node_healthy test-key.pem 192.0.2.10 2>/dev/null; then
   echo "health gate accepted a node that never became ready" >&2
   exit 1
 fi
@@ -497,6 +554,10 @@ fi
   echo "health gate did not stop at the bounded attempt limit" >&2
   exit 1
 }
+if final_health_gate "$health_root" 2>/dev/null; then
+  echo "health gate masked a node that never became ready" >&2
+  exit 1
+fi
 unset -f final_topology_key_for_host final_ssh sleep
 
 if task6_selected measurement-failure; then

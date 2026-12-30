@@ -175,9 +175,13 @@ launch treatment. The fixed trace diagnostic contract supplies five warmups,
 Evaluator invocations do not remain attached to a long-lived SSH session. The
 runner stages `run-final-remote-job.sh` on the controller, atomically claims one
 job identity per block/batch/first-slot tuple, starts that job at most once, and
-polls its durable status through short reconnectable SSH calls. A repeated start
+polls its durable status every three seconds through short reconnectable SSH
+calls. A repeated start
 only observes the existing identity. Missing, ambiguous, lost, nonzero, or
 poll-exhausted jobs fail closed and are never automatically re-executed.
+The runner prepares all hosts at the same time: staging, image pulls, service
+startup, health checks, and log recovery each run on every operator in parallel
+and fail the phase if any operator fails.
 When PID liveness fails after the initial exit-file check, status rechecks the
 atomically published exit file before declaring the job lost.
 Controller job commands, stdout, stderr, PID, and exit status are recovered

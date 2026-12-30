@@ -495,14 +495,28 @@ func pollResultsForSlot(client *http.Client, nodes, baseHTTP int, slotID uint64,
 	})
 }
 
+// pollResultsForSlotWithURL collects one finalized result per node. Nodes are
+// polled concurrently, and a node whose result has arrived is not asked again,
+// so collection costs one wide-area transfer rather than one per node.
 func pollResultsForSlotWithURL(client *http.Client, nodes int, slotID uint64, timeout time.Duration, urlFor func(int) string) ([]Result, error) {
 	deadline := time.Now().Add(timeout)
+	completed := make([]*Result, nodes)
 	for {
-		results, missing, err := pollResultsOnce(client, nodes, slotID, urlFor)
+		err := pollPendingResults(client, completed, slotID, urlFor)
+		results := make([]Result, 0, nodes)
+		missing := make([]int, 0, nodes)
+		for id, result := range completed {
+			if result == nil {
+				missing = append(missing, id)
+				continue
+			}
+			results = append(results, *result)
+		}
+		sort.Slice(results, func(i, j int) bool { return results[i].NodeID < results[j].NodeID })
 		if err != nil {
 			return results, err
 		}
-		if len(results) == nodes {
+		if len(missing) == 0 {
 			return results, nil
 		}
 		if time.Now().After(deadline) {
@@ -512,43 +526,63 @@ func pollResultsForSlotWithURL(client *http.Client, nodes int, slotID uint64, ti
 	}
 }
 
-func pollResultsOnce(client *http.Client, nodes int, slotID uint64, urlFor func(int) string) ([]Result, []int, error) {
-	results := make([]Result, 0, nodes)
-	missing := make([]int, 0, nodes)
-	for id := 0; id < nodes; id++ {
-		resp, err := client.Get(urlFor(id))
-		if err != nil {
-			missing = append(missing, id)
+// pollPendingResults asks every node without a completed result once and
+// returns the error of the lowest-numbered node that failed terminally.
+func pollPendingResults(client *http.Client, completed []*Result, slotID uint64, urlFor func(int) string) error {
+	errs := make([]error, len(completed))
+	var wg sync.WaitGroup
+	for id := range completed {
+		if completed[id] != nil {
 			continue
 		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if resp.StatusCode == http.StatusUnprocessableEntity {
-			var failure slotFailureResponse
-			if err := json.Unmarshal(body, &failure); err != nil {
-				return results, missing, fmt.Errorf("decode terminal failure from node %d: %w", id, err)
-			}
-			if failure.Status != string(slotFailed) || failure.Slot != slotID {
-				return results, missing, fmt.Errorf("node %d returned invalid terminal failure for slot %d", id, slotID)
-			}
-			return results, missing, fmt.Errorf("node %d reported terminal failure for slot %d: %s", id, failure.Slot, failure.Reason)
-		}
-		if resp.StatusCode != http.StatusOK {
-			missing = append(missing, id)
-			continue
-		}
-		var result Result
-		if err := json.Unmarshal(body, &result); err != nil {
-			return results, missing, err
-		}
-		if result.Slot != slotID || !result.Metrics.MetricsFinalized {
-			missing = append(missing, id)
-			continue
-		}
-		results = append(results, result)
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			completed[id], errs[id] = fetchSlotResult(client, id, slotID, urlFor(id))
+		}(id)
 	}
-	sort.Slice(results, func(i, j int) bool { return results[i].NodeID < results[j].NodeID })
-	return results, missing, nil
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fetchSlotResult returns nil without an error while the node is unreachable or
+// has not finalized the slot.
+func fetchSlotResult(client *http.Client, id int, slotID uint64, url string) (*Result, error) {
+	resp, err := client.Get(url)
+	if err != nil {
+		return nil, nil
+	}
+	body, readErr := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if readErr != nil {
+		return nil, nil
+	}
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		var failure slotFailureResponse
+		if err := json.Unmarshal(body, &failure); err != nil {
+			return nil, fmt.Errorf("decode terminal failure from node %d: %w", id, err)
+		}
+		if failure.Status != string(slotFailed) || failure.Slot != slotID {
+			return nil, fmt.Errorf("node %d returned invalid terminal failure for slot %d", id, slotID)
+		}
+		return nil, fmt.Errorf("node %d reported terminal failure for slot %d: %s", id, failure.Slot, failure.Reason)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, nil
+	}
+	var result Result
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, err
+	}
+	if result.Slot != slotID || !result.Metrics.MetricsFinalized {
+		return nil, nil
+	}
+	return &result, nil
 }
 
 func (c *persistentCluster) writeRunArtifacts(outDir string, run EvalRun) {

@@ -857,7 +857,7 @@ release-candidate configuration contract are defined in
   more than its equal list quota of a batch, and every list entry is a signed
   placeholder that carries a penalty. The penalty contract and the
   account-balance check do not exist, so garbage from empty accounts is still free.
-  On branch `codex/minimum-penalty`, each penalty is at least a shared minimum
+  Each penalty is at least a shared minimum
   (0.001 ETH by default, decision 0044, issue #49). One fixed amount does not deter
   attacks on the most valuable blocks. There is no slot deadline.
 - The current prototype assigns BTE puncture indexes from local/corpus
@@ -869,8 +869,9 @@ release-candidate configuration contract are defined in
 
 ## Immediate Next Actions
 
-1. Review and integrate the minimum penalty (issue #49), which changes the
-   mock placeholders, then decide whether to run the other 11 cells of the matrix.
+1. Decide whether to run the other 11 cells of the matrix on current `main`.
+   The minimum penalty (decision 0044, issue #49) is integrated but has not run
+   on AWS.
    [Pull request 48](https://github.com/VascoMS/bloc/pull/48) brought the
    review fixes, share proofs, list quotas, and signed placeholders (decisions
    0039 to 0042, issue #47) into `main`. It changes runtime

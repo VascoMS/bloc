@@ -936,13 +936,13 @@ Use this file for major architecture, protocol, and workflow decisions.
 - Consequences: Payments are a stand-in for the attacker's gain, which can also come from outside the block. One fixed amount does not deter attacks on the most valuable blocks (the largest payment in the sample was 11.83 ETH), and an attacker needs fewer than 512 entries when the batch is smaller or only one list quota is targeted. Review the amount when earnings or the ETH price change. Nothing is charged until the penalty contract and the balance check (0043) exist. Mock placeholders must pay at least the cluster's value, so `mempool-il` has a matching flag.
 - Related files: `bloc-node/internal/app/placeholder/placeholder.go`, `bloc-node/internal/app/inclusion/`, `mempool-il/internal/mempool/replay_placeholder.go`
 
-## 0045. Sign the penalty as a separate small transaction
+## 0045. Keep the placeholder's own payment as the only penalty
 
-- Date: 2026-12-29 (split from 0044 on 2026-12-30)
-- Status: Proposed (not built)
-- Context: Every entry reserves at least its placeholder's own gas (about 78,000 on average in the 2026-12-29 corpus), because the placeholder itself pays the penalty and its ciphertext cannot be removed after signing.
-- Options considered: keep the current rule; count only the target transaction's gas and leave out placeholders that do not fit; or carry a second signed transaction that only pays the penalty.
-- Decision: Carry a small penalty transaction in the placeholder's calldata, before the ciphertext, signed by the same account at the same nonce. It calls the penalty contract with the target slot. The block holds the target transaction or the penalty transaction, never the placeholder. Reserve the larger of their two gas limits. The placeholder must still send the penalty amount to the contract, so Ethereum nodes keep refusing accounts that cannot pay it.
-- Rationale: The shared nonce makes the two outcomes exclusive without a new transaction type. On a local go-ethereum 1.17.3 chain with a stand-in contract, the penalty transaction used 21,350 gas, paid nothing outside its slot, and was refused after the target transaction. Burning the penalty leaves operators nothing to gain from charging an honest user.
-- Consequences: It adds about 150 bytes, one wallet signature, and one signature check per entry. The gain is small at 512 places: estimated for half transfers and half 200,000-gas swaps, 512 entries fit instead of 462 under a 60 million gas limit, and all 512 fit either way under 200 million. It matters more with larger batches. An earlier block producer can still include the placeholder or the penalty transaction and use up the nonce. Building it changes the placeholder format, corpora, and evidence baseline.
-- Related files: `bloc-node/internal/app/placeholder/placeholder.go`, `mempool-il/internal/mempool/encrypted_corpus.go`
+- Date: 2026-12-30
+- Status: Accepted
+- Context: An entry reserves at least its placeholder's own gas, about 73,000 for a small transaction, because the placeholder carries the ciphertext and may have to run to pay the penalty. A second, smaller signed transaction that only pays the penalty would reduce this to about 25,000. It was proposed on 2026-12-29 and never built.
+- Options considered: keep the placeholder's payment as the penalty; or carry a separate penalty transaction in the placeholder's calldata.
+- Decision: Keep only the placeholder's payment.
+- Rationale: The batch is meant to be the block prefix, and builders fill the rest after decryption. They can see the gas the batch really uses, so reserved gas that stays unused is not lost to the block. It only limits how many encrypted transactions enter the batch. The separate transaction would add a wallet signature, about 150 bytes, and a signature check per entry, and would change the placeholder format.
+- Consequences: Garbage that stays in the block uses the placeholder's full gas, which its sender pays for. If batches grow until reserved gas limits them, reconsider this: for half transfers and half 200,000-gas swaps, an estimated 462 of 512 entries fit under a 60 million gas limit. The builder step and prefix enforcement are future work (see the roadmap).
+- Related files: `bloc-node/internal/app/placeholder/placeholder.go`, `docs/ROADMAP.md`
